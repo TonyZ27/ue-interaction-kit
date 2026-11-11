@@ -1,0 +1,10 @@
+{
+  "name": "UE Interaction Kit — Native Connector Probe",
+  "id": "ue-interaction-kit-native-connector-probe",
+  "api": "1.0.0",
+  "main": "code.js",
+  "ui": "ui.html",
+  "editorType": ["figma"],
+  "documentAccess": "dynamic-page",
+  "networkAccess": { "allowedDomains": ["none"] }
+}

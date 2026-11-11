@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<style>
+  body { margin: 20px; color: var(--figma-color-text, #222); background: var(--figma-color-bg, #fff); font: 12px/1.6 system-ui, sans-serif; }
+  h1 { font-size: 16px; }
+  button { padding: 8px 12px; margin: 4px 4px 4px 0; cursor: pointer; }
+  button:disabled { cursor: wait; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 230px; overflow: auto; }
+</style>
+<h1>原生 Connector · A 路径验证 · v3</h1>
+<p>仅用于指定 Kit 文档。测试直接创建、直接克隆及父 Frame 克隆。保留 Connector 原有父层级，测试区放在现有内容右侧。</p>
+<button id="run">运行验证</button>
+<button id="cleanup">清理本次测试节点</button>
+<button id="close">关闭插件</button>
+<pre id="result" role="status">等待运行。关闭后拖动 Frame 的跟随行为需人工确认。</pre>
+<script>
+  const run = document.getElementById('run');
+  const cleanup = document.getElementById('cleanup');
+  const result = document.getElementById('result');
+  let timeout;
+  let lastPhase = '等待主程序回执';
+  let attempts = [];
+  for (const type of ['run', 'cleanup', 'close']) {
+    document.getElementById(type).onclick = () => {
+      if (type === 'run') {
+        run.disabled = true;
+        cleanup.disabled = true;
+        lastPhase = '等待主程序回执';
+        attempts = [];
+        result.textContent = '正在验证…';
+        clearTimeout(timeout);
+        timeout = setTimeout(() => {
+          result.textContent = '验证超时，尚未通过。最后步骤：' + lastPhase + '\n' +
+            JSON.stringify(attempts, null, 2) + '\n请关闭插件，再重新运行。';
+        }, 20000);
+      }
+      parent.postMessage({ pluginMessage: { type } }, '*');
+    };
+  }
+  onmessage = event => {
+    const message = event.data && event.data.pluginMessage;
+    if (!message || typeof message !== 'object') return;
+    if (message.type === 'progress' && typeof message.phase === 'string') {
+      lastPhase = message.phase;
+      attempts = Array.isArray(message.attempts) ? message.attempts : [];
+      result.textContent = '正在验证：' + lastPhase + '\n' + JSON.stringify(attempts, null, 2);
+      return;
+    }
+    if (message.type !== 'result' || !message.result || typeof message.result !== 'object') return;
+    clearTimeout(timeout);
+    run.disabled = false;
+    cleanup.disabled = false;
+    result.textContent = JSON.stringify(message.result, null, 2);
+  };
+</script>
+</html>

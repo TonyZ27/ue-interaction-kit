@@ -1,0 +1,39 @@
+# UE Interaction Kit
+
+Figma Design 插件开发版：面板框架和第一个 Connectors 场景。
+
+已实现逐个选择或鼠标框选两个 Frame、自动 / 手动创建与编辑、同向防重复、可空编号与内容，以及三个个人自定义颜色。逐个选择按先后确定方向；框选按主要布局方向默认左到右或上到下。连线字体统一为 Noto Sans SC Medium 32。面板以 Kit 中的 360 × 560 设计为依据，Figma 自带标题栏不在 iframe 内重复绘制。
+
+## 运行
+
+```sh
+npm ci
+npm test
+npm run build
+```
+
+在 Figma 桌面端通过 **Plugins → Development → Import plugin from manifest** 导入项目根目录的 [manifest.json](manifest.json)，运行 **UE Interaction Kit**。构建产物为 `dist/code.js` 与 `dist/index.html`。这与 `experiments/native-connector` 中的能力验证插件是两个独立入口。
+
+当前版本仅用于用户指定的 Kit 文档手测。步骤见 [手动验证清单](docs/manual-verification.md)。
+
+## 当前边界
+
+- 原生创建沿用已通过普通插件验证的「父 Frame 克隆并保留容器」路径。开发版内部读取 Kit 的现有源 Connector `11:1556`，不更改原稿样例。
+- **全新文件零配置来源尚未完成**。没有该源节点时返回明确错误。当前构建不能作为跨文件发布版本。
+- 端点绑定后，若原生 Connector 已离开克隆容器且容器为空，自动删除该空 Frame；不会主动提取 Connector 或删除仍有内容的容器。
+- 自定义色板和自动模式写入 `figma.clientStorage`；连线字段写入对应节点的 `pluginData`。没有网络请求。
+- 选中非本插件创建的 Connector 时，现有标签整体读入内容；没有可靠字段记录时不猜测编号。原生标签被手动改写后同样按完整内容读取。
+- 本次没有调用 `use_figma` 做运行验证。自动化通过不代表真实 Figma 已通过验收。
+
+## 检查
+
+```sh
+npm run typecheck
+npm test
+npm run test:ui
+npm run build
+```
+
+UI 测试使用已安装的 Google Chrome，仅启动 localhost 页面和 IPC 测试桩，不访问 Figma。`npm run dev` 只供面板开发，不包含真实画布能力。
+
+实现分为 `src/plugin`（Figma 操作）、`src/ui`（React 面板）、`src/shared.ts`（消息及数据类型）。端点 SVG 来自 Kit 原始资源，随单文件 UI 一起打包。

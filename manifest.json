@@ -1,0 +1,5 @@
+{
+  "name": "UE Interaction Kit", "id": "ue-interaction-kit-dev", "api": "1.0.0",
+  "main": "dist/code.js", "ui": "dist/index.html", "editorType": ["figma"],
+  "documentAccess": "dynamic-page", "networkAccess": { "allowedDomains": ["none"] }
+}
