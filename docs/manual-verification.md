@@ -2,7 +2,7 @@
 
 ## 准备
 
-1. 只在 [Kit 文档](https://www.figma.com/design/CCyBxZhUwZ8zSEUoG7TBMt/Kit?node-id=7-509) 中测试。保留产品原稿与源 Connector，不需要再次运行实验插件。
+1. 在[专用消费者文件](https://www.figma.com/design/CLRj2qn0CX48vG5kUnrXvN)中测试，Library 保持只读。无需再次运行实验插件。
 2. 导入项目**根目录**的 `manifest.json`，运行 **UE Interaction Kit**。不要选择 `experiments/native-connector/manifest.json`。
 3. 在原稿旁的空白处新建两个普通 Frame，命名 A、B。可先用之前的测试 Frame，但若已经有连线，预期会选中旧线而非创建新线。
 4. 开始时取消所有画布选择。首开自动模式默认开启；如果此前关闭过，手动打开开关。
@@ -42,8 +42,59 @@
 
 ## 当前不计为完成的项目
 
-- 新文件中没有源节点时的零配置首次连接：**尚未实现来源接入**，本轮不要求到其他文档测试。
+- 主插件已接入 Foundation；新增初始化、资源页自动归档及误删恢复流程按下节验收，不能用独立实验结果替代。
 - 新建连线会清理绑定后已为空的克隆容器。旧版本已产生的 Frame 不会批量删除；仅在确认其没有任何子节点时可手动删除。
 - 本构建的真实 Figma 行为、字体及原生标签背景更新，等待上述手动验证。自动化仅覆盖代码规则和浏览器面板。
 
 遇到问题请记录「操作步骤、预期、实际结果」。如果一直显示处理中，附插件面板截图与该插件自己的 Console 报错；Figma 的其他后台网络日志不能单独判断连接失败原因。
+
+## Flowchart 修复后验证
+
+1. 重开主插件 **UE Interaction Kit**，Flow 分类的 Connector 下方应显示 Flowchart 卡片。
+2. 取消画布选择，分别点击橙色流程、紫色条件；应生成独立原生 Text Shape，类型 `SHAPE_WITH_TEXT`，没有额外的 Frame 或 Group。
+3. 双击新节点修改文字；确认资源页 Foundation 中的两个源模板未改变。源文字和样式应保留，不应被 Connector 字号或色板覆盖。
+4. 选中一个新的普通 Frame 再插入，确认位置在其中心；关闭插件确认副本仍存在。Auto Layout 场景单独记录结果，尚未宣称实测通过。
+5. 当前从本文件 Foundation 读取模板；历史原生复制成功记录见 `experiments/flowchart/README.md`，跨文件记录见 `experiments/foundation/README.md`。
+
+## Foundation 主插件接入验收
+
+1. 关闭旧主插件，运行根目录 manifest 的 **UE Interaction Kit**。已存在的有效 Foundation 应自动归档至新建的 `UE Kit · Resources`，当前工作页面不切换；资源页内有原生模板和 `UE Kit · Tutorial · TODO` 占位。Library 不改变。
+2. 为验证首次使用，可仅在专用测试文件删除测试 Foundation。任意点击 Connector 功能、Flowchart 或开关，应进入 Copy Foundation 页，不创建工作节点；已有初始化记录的文件还应显示一次全局 toast。用未初始化的文件首次打开时，不要求先提示误删 toast。
+3. 初始化页应显示“文件需要设置一次Foundation即可使用”和“Copy Foundation -> 点击画板-> Cmd/Ctrl+V”，无资源页说明、Tutorial TODO 或手动重新检查按钮。点击 Copy Foundation，应在 Figma 全局 toast 显示复制成功提示，面板内不新增提示；复制失败同样通过全局 toast 提示。点击工作画布按 Cmd/Ctrl+V。应自动检查并移动至资源页，不遗留 Foundation 在工作画布，正常粘贴归档过程不得弹出“Foundation 已丢失或失效”错误 toast；已有资源页和教程应复用。应自动返回功能面板，不应自动重放旧连接或清空已有标签，重新选中目标后操作。
+4. 从资源页之外的另一个页面创建 Connector、流程与条件；保留原生类型，Connector 端点绑定及 Medium 样式正常。工作页不应出现空 carrier。
+5. 保持插件打开，仅删除测试 Foundation 或其一个模板。应弹出一次全局 toast、跳回 Copy Foundation 页并阻止新操作；重复检查不应不断弹 toast。已有输出保留。重新复制粘贴，完成后重新选择目标可继续使用。
+6. 关闭插件后删除 Foundation，再重开；同样进入恢复页并提示。删除整个测试资源页后重新初始化，应重建专用页。不要删除 Library 或 Kit 原稿。
+7. 验证新旧连线的中文合成输入、清空后再输入、同向去重；撤销/重做归档和工作节点操作，关闭重开文件后复查。
+
+本轮主插件自动检查与构建结果单独记录；以上新增 Figma 实测仍待用户反馈。
+
+### 2026-11-13 自动检查
+
+- `npm test`：36 项主逻辑/控制器检查及 8 项原生实验回归通过。
+- `npm run test:ui`：17 项浏览器面板检查通过，包含首次使用拦截、Copy HTML 写入、丢失重入、恢复不误清空已有标签及原有中文输入。
+- `node --import tsx --test experiments/foundation/runtime.test.ts`：12 项通过；`npm run test:flowchart`：7 项通过。
+- `npm run build`（含类型检查）通过；主运行源码及 `dist/code.js` 无 Kit 固定源 ID。
+- 通过本地 Plugin API 类型文档核对：动态页面模式注册全局 documentchange 前先调用 loadAllPagesAsync。大文件首次打开可能需要等待页面加载。
+- 浏览器截图已核对初始化页排版。实际 Figma Copy/Paste 后跨页归档、主插件 toast 与恢复仍需上述手测；本轮未操作 Library 或调用 use_figma。
+
+## 条件连接（直接扩展，无额外独立插件验证）
+
+1. 主插件色板应有“条件”紫色 `#905EFF`；三个个人颜色名额不减少。
+2. 分别用框选和 Shift 选中一个条件菱形与普通对象，交换先后顺序再试；自动选中条件色，内容框内显示一个“条件”tag。两个条件节点同样只显示一个 tag，改名后仍能识别；普通流程或仅名为“条件”的 Frame 不触发。
+3. 自动与手动模式分别测试；编号、内容留空时只生成紫色线，画布不出现“条件”文字。输入中文仍正常；点击内容框聚焦时高亮框包裹含“条件”tag 在内的整个输入框；除紫色条件色外的其余颜色及自定义颜色按钮应呈禁用态。
+4. 生成后重新选中该 Connector，tag 应根据端点恢复，原颜色和文案保留。普通连接无 tag；快速切换选择不能被过期端点检查恢复 tag 或覆盖输入。
+5. 面板宽度 360px 时 tag、内容框与端点不重叠；原生交互验收由用户在指定测试文件手动完成。
+
+## Gesture 主插件验收（2026-11-16）
+
+使用根目录 manifest 的 **UE Interaction Kit**，只在指定 Kit 的测试页面操作；Library 保持只读。下列是新增功能的实际 Figma 待验收项，不将自动检查记为已通过。
+
+1. 先确认 Foundation 初始化；Flowchart 下方出现 Gesture 卡片，39 项为五列换行，预览与名称各不相同。页面未初始化时，点击任意 Gesture 应进入统一 Copy Foundation 页。
+2. 清空选择，点击“单指单击”。应在当前页面视口中心生成 160×160、保留 Library 主组件关联的实例，并选中它。点击“双指旋转”应原位替换，不能多生成实例或残留临时实例。
+3. 将一个 Gesture 调整大小及旋转、移动到指定层级，再替换。确认节点 ID、父级和兄弟顺序不变，位置、尺寸、旋转均保留；从 Library 手动插入的已知手势同样可替换，改名不影响识别。解除实例后的 Frame 按普通目标处理。
+4. 关闭 Auto connect，选择一个嵌套按钮/文字/实例插入。新手势应放在最外层 Frame 的内容上方，中心对齐目标画布包围盒右下角；直接选中最外层 Frame 时插入到该 Frame 内；没有 Frame 时才放 Page。原 Clip content 不变，可能发生裁剪。
+5. 最外层 Frame 为 Auto layout 时，新实例为 absolute，不挤动原内容。再对带旋转或缩放的容器测试，手势中心仍应按画布坐标对齐目标右下角。
+6. 多选普通图层分别新增；混选普通图层及已有 Gesture 时分别新增和原位替换。完成后选中全部结果，再开启 Auto connect 或继续点击手势，不能因程序选中的结果而额外创建 Connector。一次 Cmd/Ctrl+Z 应撤销本次完整批量操作。
+7. 锁定任一选中目标后批量操作：整批不应修改，通过全局 toast 提示；解锁后重试。验证组件导入失败或中途写入失败时不保留部分结果、不丢失旧实例。自动化中途失败注入已覆盖，真实错误需在可控测试数据中复核。
+8. 导入期间切换选择或页面，应取消原操作并显示提示；不能落到新目标。快速连续点击不能产生并发写入，错误或完成后按钮恢复；全局错误不在卡片内重复展示。
+9. 39 个组件的跨文件导入与真实保存/重开仍需普通插件验收。组件搜索匹配不能替代目标账号权限和运行成功证明。

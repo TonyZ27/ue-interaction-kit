@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><style>
+* { box-sizing: border-box; }
+body { margin: 0; font: 12px Inter, -apple-system, sans-serif; color: #1f1f1f; background: white; }
+nav { height: 48px; padding: 16px 8px; border-bottom: 1px solid #efeff1; }
+main { padding: 10px 11px; }
+.card { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid #ebe6f1; border-radius: 20px; background: #fbfbfb; }
+h1 { margin: 0; font-size: 12px; font-weight: 600; line-height: 15px; }
+.options { display: flex; gap: 8px; }
+.option { position: relative; display: flex; align-items: center; justify-content: center; width: 56px; height: 56px; padding: 0; border: 0; border-radius: 8px; background: rgba(0,0,0,.06); cursor: pointer; }
+.process { width: 40px; height: 20px; border-radius: 4px; background: #ff5c00; }
+.condition { background: transparent; }
+.option:hover { outline: 1px solid #c6b7de; }
+button:focus-visible { outline: 2px solid #7656d8; outline-offset: 2px; }
+.option:disabled { opacity: .5; cursor: wait; }
+p { font-size: 11px; line-height: 17px; color: #827b8e; margin: 10px 0; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 10px; max-height: 95px; overflow: auto; }
+.actions { display: flex; gap: 8px; }
+.actions button { font: inherit; padding: 5px 8px; border: 1px solid #e7e5ec; border-radius: 6px; background: white; cursor: pointer; }
+</style></head><body><nav>Flow</nav><main>
+<section class="card" aria-labelledby="title"><h1 id="title">Flowchart</h1><div class="options">
+<button class="option" aria-label="插入流程" title="流程" data-kind="process"><span class="process"></span></button>
+<button class="option condition" aria-label="插入条件" title="条件" data-kind="condition"><img src="./assets/condition.svg" width="56" height="56" alt=""></button>
+</div></section>
+<p>验证版：选中单个 Frame 时插入其中心，否则插入当前页面视口中心。保留源图层的原生类型和内容。</p>
+<pre id="status" role="status" aria-live="polite">等待验证 · Flowchart probe-2</pre>
+<div class="actions"><button id="cleanup">清理本次插入</button><button id="close">关闭</button></div>
+</main><script>
+const options = [...document.querySelectorAll('[data-kind]')];
+const status = document.getElementById('status');
+const cleanup = document.getElementById('cleanup');
+let timer;
+function post(message) { parent.postMessage({ pluginMessage: message }, '*'); }
+function busy(value) { options.forEach(button => button.disabled = value); cleanup.disabled = value; }
+options.forEach(button => button.onclick = () => {
+  busy(true); status.textContent = '正在插入…';
+  timer = setTimeout(() => { status.textContent += '\n20 秒仍未收到结果，请记录最后阶段或关闭插件重试。'; }, 20000);
+  post({ type: 'insert', kind: button.dataset.kind });
+});
+cleanup.onclick = () => post({ type: 'cleanup' });
+document.getElementById('close').onclick = () => post({ type: 'close' });
+window.addEventListener('message', event => {
+  const message = event.data?.pluginMessage;
+  if (message?.type === 'progress') status.textContent = message.phase;
+  if (message?.type === 'result') { clearTimeout(timer); busy(false); status.textContent = JSON.stringify(message, null, 2); }
+});
+if (location.protocol === 'file:' && parent === window) {
+  busy(true);
+  document.getElementById('close').disabled = true;
+  status.textContent = '面板预览：原生图层插入需在 Figma 开发插件中运行，浏览器不能操作画布。';
+}
+</script></body></html>

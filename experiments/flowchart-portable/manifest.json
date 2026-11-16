@@ -1,0 +1,10 @@
+{
+  "name": "UE Interaction Kit — Flowchart Portable Probe",
+  "id": "ue-interaction-kit-flowchart-portable-probe",
+  "api": "1.0.0",
+  "main": "dist/code.js",
+  "ui": "ui.html",
+  "editorType": ["figma"],
+  "documentAccess": "dynamic-page",
+  "networkAccess": { "allowedDomains": ["none"] }
+}

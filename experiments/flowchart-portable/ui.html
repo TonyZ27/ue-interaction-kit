@@ -1,0 +1,12 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+body{font:12px -apple-system,sans-serif;margin:20px;color:#1f1f1f}h1{font-size:16px}p{line-height:1.6}button{padding:8px;margin:0 6px 8px 0;border:1px solid #ddd;border-radius:8px;background:#faf7ff;cursor:pointer}button:disabled{opacity:.5;cursor:wait}pre{font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto}
+</style></head><body><h1>Flowchart 跨文件来源验证</h1><p>开发准备：在 Kit 创建只含两种原生图层的模板组件，复制至专用文件并发布，再配置组件 key。终端用户不应执行这些准备步骤。</p>
+<button data-type="prepare">准备模板组件（仅 Kit）</button><button data-type="inspect-key">读取所选模板 key</button>
+<p>消费者验证：在不含 Kit 源节点的空白文件执行。未发布、无权访问或原生图层丢失均算失败。</p>
+<button data-type="insert" data-kind="process">导入流程</button><button data-type="insert" data-kind="condition">导入条件</button>
+<pre id="result" role="status">尚未验证跨文件或跨账号访问。</pre><button id="close">关闭</button><script>
+const buttons=[...document.querySelectorAll('[data-type]')];
+buttons.forEach(button=>button.onclick=()=>{buttons.forEach(b=>b.disabled=true);document.getElementById('result').textContent='处理中…';parent.postMessage({pluginMessage:{type:button.dataset.type,kind:button.dataset.kind}},'*');});
+document.getElementById('close').onclick=()=>parent.postMessage({pluginMessage:{type:'close'}},'*');
+window.addEventListener('message',event=>{const m=event.data?.pluginMessage;if(m?.type!=='result')return;buttons.forEach(b=>b.disabled=false);document.getElementById('result').textContent=JSON.stringify(m,null,2);});
+</script></body></html>

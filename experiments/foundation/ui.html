@@ -1,0 +1,48 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>UE Foundation Probe</title>
+<style>body{font:14px system-ui;padding:16px;color:#222}h2{font-size:20px}p{line-height:1.6}button{padding:9px;margin:0 5px 8px 0}input{padding:8px;width:41%;margin-bottom:8px}pre{font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}#clip{position:fixed;left:-10000px}</style>
+<h2>Foundation · 独立验证</h2><p>组件来自 Library；Connector / Text Shape 来自当前文件的 Foundation。先复制 Foundation，再到画布按 Cmd/Ctrl+V，最后检查初始化状态。</p>
+<button id="copy">Copy Foundation</button><button data-type="check">检查初始化状态</button>
+<p id="copy-status"></p>
+<button data-type="suite">运行完整验证</button><button data-type="inspect">关闭重开后检查结果</button><button data-type="cleanup">清理自动验证结果</button>
+<hr><button data-type="process">插入流程</button><button data-type="condition">插入条件</button><button data-type="connect">连接所选两个 Frame</button>
+<div><input id="number" aria-label="编号" placeholder="编号（选填）"><input id="content" aria-label="内容" placeholder="内容（选填）"></div>
+<button data-type="update">更新所选 Connector</button><button data-type="close">关闭</button>
+<pre id="log">等待运行。此面板仅用于验证，尚未接入主插件。</pre><textarea id="clip" aria-hidden="true" tabindex="-1"></textarea>
+<script>
+const payload = __FOUNDATION_PAYLOAD__;
+const log = document.getElementById('log');
+const buttons = [...document.querySelectorAll('button[data-type]')];
+const copyStatus = document.getElementById('copy-status');
+document.getElementById('copy').disabled = !payload;
+if (!payload) copyStatus.textContent = '尚未采集自有 Foundation 的剪贴板数据，复制功能未就绪。';
+document.getElementById('copy').onclick = () => {
+  const clip = document.getElementById('clip');
+  const onCopy = event => {
+    event.clipboardData.setData('text/html', payload);
+    event.clipboardData.setData('text/plain', 'UE Interaction Kit Foundation');
+    event.preventDefault();
+  };
+  document.addEventListener('copy', onCopy);
+  clip.value = 'UE Interaction Kit Foundation'; clip.focus(); clip.select();
+  try {
+    const copied = document.execCommand('copy');
+    copyStatus.textContent = copied ? '已复制。请点击 Figma 画布，按 Cmd/Ctrl+V 粘贴，然后检查初始化状态。' : '复制未成功，请重试；尚未完成初始化。';
+  } catch (error) { copyStatus.textContent = `复制失败：${error}`; }
+  finally { document.removeEventListener('copy', onCopy); document.getElementById('copy').focus(); }
+};
+let timer;
+buttons.forEach(button => button.onclick = () => {
+  if (button.dataset.type !== 'close') {
+    buttons.filter(b => b.dataset.type !== 'close').forEach(b => b.disabled = true);
+    log.textContent = '运行中…';
+    timer = setTimeout(() => { log.textContent += '\n等待超过 30 秒，请保留插件接收结果或关闭后检查。'; }, 30000);
+  }
+  parent.postMessage({ pluginMessage: { type: button.dataset.type, number: document.getElementById('number').value, content: document.getElementById('content').value } }, '*');
+});
+onmessage = event => {
+  const result = event.data?.pluginMessage?.result;
+  if (!result) return;
+  clearTimeout(timer); log.textContent = JSON.stringify(result, null, 2);
+  buttons.forEach(b => b.disabled = false);
+};
+</script></html>

@@ -1,0 +1,18 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>UE Foundation Clipboard Capture</title>
+<style>body{font:16px system-ui;max-width:720px;margin:60px auto}textarea{width:100%;height:180px}p{line-height:1.7}</style>
+<h1>自有 Foundation 剪贴板采集</h1>
+<p>仅供本地开发：在 Kit 选中「UE Interaction Kit · Foundation v1」整体并复制，在下面粘贴。只接收本次主动粘贴的数据，保存至本机实验目录，不上传外部服务。</p>
+<textarea id="capture" aria-label="粘贴自有 Foundation" placeholder="在这里按 Cmd/Ctrl+V"></textarea><p id="status">尚未采集。</p>
+<script>
+document.getElementById('capture').addEventListener('paste', async event => {
+  event.preventDefault();
+  const html = event.clipboardData.getData('text/html');
+  const status = document.getElementById('status');
+  status.textContent = `收到 ${html.length} 字符，正在检查…`;
+  try {
+    const response = await fetch('/capture', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({html}) });
+    const result = await response.text();
+    status.textContent = response.ok ? result : `采集失败：${result}`;
+  } catch (error) { status.textContent = String(error); }
+});
+</script></html>

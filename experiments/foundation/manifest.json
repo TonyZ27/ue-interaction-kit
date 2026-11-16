@@ -1,0 +1,9 @@
+{
+  "name": "UE Interaction Kit — Foundation Probe",
+  "id": "ue-interaction-kit-foundation-probe",
+  "api": "1.0.0",
+  "main": "dist/code.js",
+  "editorType": ["figma"],
+  "documentAccess": "dynamic-page",
+  "networkAccess": { "allowedDomains": ["none"] }
+}

@@ -12,13 +12,15 @@ function fixture(reparentOnBind = true) {
   const connectors: any[] = [];
   const stored = new Map<string, unknown>();
   const wrappers: any[] = [];
+  let pagesLoaded = false;
   let clones = 0;
   let undo = 0;
   let fontLoader = async () => {};
   const loadedFonts: FontName[] = [];
+  const notices: string[] = [];
   const page = {
     id: 'page', selection: [] as any[], appendChild(node: any) { node.parent = page; },
-    findAllWithCriteria() { return connectors.filter(n => !n.removed); },
+    findAllWithCriteria({ types }: { types: string[] }) { return types.includes('CONNECTOR') ? connectors.filter(n => !n.removed) : []; },
   };
   function connector(id: string, start: string, end: string, initialFont = { family: 'Noto Sans SC', style: 'Regular' }) {
     const data = new Map<string, string>();
@@ -68,10 +70,11 @@ function fixture(reparentOnBind = true) {
     nodes.set(id, node); connectors.push(node);
     return node;
   }
-  const source = connector('11:1556', '', '');
+  const source = connector('pasted-seed', 'carrier', 'carrier');
+  source.name = 'ue-kit:connector:v1';
   source.text.characters = '原样例说明';
   const document = { id: '7:509', name: '产品交互文档', parent: page };
-  const parent: any = { type: 'FRAME', children: [source], parent: document, clone() {
+  const parent: any = { id: 'carrier', name: 'ue-kit:connector-carrier:v1', type: 'FRAME', children: [source], parent: document, clone() {
     clones++;
     const node = connector('created-' + clones, '', '');
     node.text.characters = source.text.characters;
@@ -91,15 +94,30 @@ function fixture(reparentOnBind = true) {
     return wrapper;
   } };
   source.parent = parent;
+  const foundation: any = { id: 'foundation', type: 'FRAME', getPluginData: () => '', name: 'UE Interaction Kit · Foundation v1', children: [
+    { name: 'ue-kit:process:v1', type: 'SHAPE_WITH_TEXT' },
+    { name: 'ue-kit:condition:v1', type: 'SHAPE_WITH_TEXT' }, parent,
+  ] };
+  const resource: any = { id: 'resources', type: 'PAGE', loadAsync: async () => {}, children: [foundation, { getPluginData: () => 'v1' }],
+    findAllWithCriteria: () => nodes.has('foundation') ? [foundation] : [] };
+  foundation.parent = resource;
+  nodes.set('foundation', foundation); nodes.set('resources', resource);
+  const documentData = new Map([['ue-foundation-v1', 'foundation'], ['ue-resources-page-v1', 'resources']]);
   const a = { id: 'a', type: 'FRAME', name: 'A', absoluteBoundingBox: { x: 0, y: 0, width: 100, height: 100 } };
   const b = { ...a, id: 'b', name: 'B', absoluteBoundingBox: { x: 300, y: 0, width: 100, height: 100 } };
   nodes.set('a', a); nodes.set('b', b);
   const mixedSymbol = Symbol('mixed');
   const api = {
     mixed: mixedSymbol,
+    root: { children: [page, resource], getPluginData: (key: string) => documentData.get(key) ?? '', setPluginData: (key: string, value: string) => documentData.set(key, value) },
+    notify: (message: string) => notices.push(message),
     currentPage: page,
     ui: { postMessage: (m: FromPlugin) => messages.push(m), onmessage: undefined },
-    on: (name: string, cb: () => void) => { handlers[name] = cb; },
+    loadAllPagesAsync: async () => { pagesLoaded = true; },
+    on: (name: string, cb: () => void) => {
+      if (name === 'documentchange') assert.ok(pagesLoaded, 'dynamic-page requires loadAllPagesAsync before documentchange');
+      handlers[name] = cb;
+    },
     clientStorage: { getAsync: async (key: string) => stored.get(key), setAsync: async (key: string, value: unknown) => { stored.set(key, value); } },
     getNodeByIdAsync: async (id: string) => nodes.get(id) ?? null,
     loadFontAsync: (font: FontName) => { loadedFonts.push(font); return fontLoader(); },
@@ -111,7 +129,7 @@ function fixture(reparentOnBind = true) {
   function apply(requestId = 1, content = '说明') {
     controller.receive({ type: 'apply', revision: state().revision, requestId, automatic: false, draft: { ...emptyDraft, number: '1', content } });
   }
-  return { api, controller, messages, a, b, source, nodes, select, state, apply, connector, stored, loadedFonts, wrappers,
+  return { api, controller, messages, a, b, source, nodes, select, state, apply, connector, stored, loadedFonts, wrappers, notices, handlers,
     get clones() { return clones; }, get undo() { return undo; },
     setFontLoader(loader: () => Promise<void>) { fontLoader = loader; },
   };
@@ -200,18 +218,18 @@ test('mouse-selected pair creates a bare line without inherited list numbering, 
   assert.ok(!f.messages.some(m => m.type === 'result' && m.error));
 });
 
-test('missing seed reports failure without claiming zero-config success', async () => {
-  const f = fixture(); f.nodes.delete('11:1556');
+test('missing Foundation gates creation and requests initialization', async () => {
+  const f = fixture(); f.nodes.delete('foundation');
   await f.controller.start(); f.controller.receive({ type: 'ready' });
   f.select([f.a]); f.select([f.a, f.b]); f.apply(); await tick();
   const result = f.messages.find(m => m.type === 'result');
-  assert.ok(result?.type === 'result' && result.error?.includes('来源'));
+  assert.ok(result?.type === 'result' && result.error?.includes('Foundation'));
   assert.equal(f.clones, 0);
 });
 
 test('personal palette persists without changing existing native lines', async () => {
   const f = fixture(); const node = f.connector('existing', 'a', 'b'); const strokes = node.strokes;
-  await f.controller.start();
+  await f.controller.start(); f.controller.receive({ type: 'ready' }); await tick();
   f.controller.receive({ type: 'settings', requestId: 1, settings: { auto: false, colors: [{ color: '#123456', description: '确认' }] } });
   await tick();
   assert.deepEqual(f.stored.get('ue-settings-v1'), { auto: false, colors: [{ color: '#123456', description: '确认' }] });
@@ -271,4 +289,133 @@ test('updating an initially empty native connector with Inter Medium font loads 
   assert.deepEqual(emptyNative.textBackground.fills, [{ type: 'SOLID', color: { r: 51 / 255, g: 84 / 255, b: 255 / 255 } }]);
   assert.ok(f.loadedFonts.some(font => font.family === 'Inter' && font.style === 'Medium'));
   assert.ok(!f.messages.some(m => m.type === 'result' && m.error));
+});
+
+test('deleting Foundation while open notifies once, routes to setup and blocks later writes', async () => {
+  const f = fixture(); const existing = f.connector('existing', 'a', 'b');
+  await f.controller.start(); f.controller.receive({ type: 'ready' }); await tick();
+  f.nodes.delete('foundation'); f.handlers.documentchange();
+  await new Promise(resolve => setTimeout(resolve, 180));
+  assert.equal(f.notices.length, 1);
+  assert.ok(f.messages.some(m => m.type === 'foundation' && m.required && m.state.status === 'missing'));
+  f.select([existing]); f.apply(); await tick();
+  assert.equal(existing.text.characters, '');
+  assert.equal(f.notices.length, 1);
+});
+
+test('reopening after Foundation deletion shows recovery instead of silently losing setup', async () => {
+  const f = fixture(); f.nodes.delete('foundation');
+  await f.controller.start(); f.controller.receive({ type: 'ready' }); await tick();
+  assert.equal(f.notices.length, 1);
+  assert.ok(f.messages.some(m => m.type === 'foundation' && m.required));
+});
+
+test('missing Foundation blocks Flowchart and settings in the runtime too', async () => {
+  const f = fixture(); f.nodes.delete('foundation');
+  await f.controller.start(); f.controller.receive({ type: 'ready' }); await tick();
+  (f.api as any).viewport = { center: { x: 0, y: 0 } };
+  f.controller.receive({ type: 'insert-flowchart', kind: 'process', requestId: 1 });
+  f.controller.receive({ type: 'settings', requestId: 2, settings: { auto: false, colors: [] } });
+  await tick();
+  assert.ok(f.messages.some(m => m.type === 'flowchart-result' && m.error));
+  assert.equal(f.stored.has('ue-settings-v1'), false);
+});
+
+test('Foundation deleted during a pending font load cancels an existing connector edit', async () => {
+  const f = fixture(); const existing = f.connector('existing', 'a', 'b');
+  await f.controller.start(); f.controller.receive({ type: 'ready' }); await tick(); f.select([existing]);
+  f.setFontLoader(async () => { f.nodes.delete('foundation'); });
+  f.apply(); await tick();
+  assert.equal(existing.text.characters, '');
+  assert.equal(f.notices.length, 1);
+});
+
+
+test('toast messages use the global Figma notification without requiring Foundation', async () => {
+  const f = fixture(); f.nodes.delete('foundation');
+  await f.controller.start();
+  f.controller.receive({ type: 'toast', message: '已复制 Foundation，请点击画板并按 Cmd/Ctrl+V 粘贴。' });
+  assert.deepEqual(f.notices, ['已复制 Foundation，请点击画板并按 Cmd/Ctrl+V 粘贴。']);
+});
+
+
+test('first paste awaiting resource archival is not reported as a lost Foundation', async () => {
+  const f = fixture(); const root = f.nodes.get('foundation');
+  f.api.root.setPluginData('ue-foundation-v1', '');
+  root.parent = f.api.currentPage;
+  // Discovery succeeds and caches the root before resource archival awaits fonts.
+  f.api.currentPage.findAllWithCriteria = () => [root];
+  f.setFontLoader(async () => { throw new Error('archival pending'); });
+  await f.controller.start(); f.controller.receive({ type: 'foundation-watch' }); await tick();
+  assert.equal(f.api.root.getPluginData('ue-foundation-v1'), root.id);
+  assert.deepEqual(f.notices, []);
+  assert.ok(f.messages.some(m => m.type === 'foundation' && m.state.status === 'error' && m.state.error === 'archival pending'));
+  // A subsequent successful pass finishes initialization normally.
+  root.parent = f.nodes.get('resources');
+  f.setFontLoader(async () => {});
+  f.controller.receive({ type: 'foundation-check' }); await tick();
+  assert.ok(f.messages.some(m => m.type === 'foundation' && m.state.status === 'ready'));
+  assert.deepEqual(f.notices, []);
+});
+
+
+test('a feature request during initialization does not report an intact Foundation as lost', async () => {
+  const f = fixture(); await f.controller.start();
+  f.select([f.a, f.b]); f.apply(); await tick();
+  assert.equal(f.clones, 0);
+  assert.deepEqual(f.notices, []);
+  assert.ok(f.messages.some(m => m.type === 'foundation' && m.required && m.state.status === 'missing'));
+});
+
+test('creates native bound connector between SHAPE_WITH_TEXT and TEXT nodes', async () => {
+  const f = fixture(); await f.controller.start(); f.controller.receive({ type: 'ready' });
+  const shape = { id: 's1', type: 'SHAPE_WITH_TEXT', name: '流程节点', absoluteBoundingBox: { x: 0, y: 0, width: 120, height: 60 } };
+  const text = { id: 't1', type: 'TEXT', name: '说明文案', absoluteBoundingBox: { x: 260, y: 0, width: 80, height: 24 } };
+  f.nodes.set('s1', shape);
+  f.nodes.set('t1', text);
+  f.select([shape]); f.select([shape, text]); f.apply(); await tick();
+  const node = f.api.currentPage.selection[0];
+  assert.equal(node.type, 'CONNECTOR');
+  assert.equal(node.connectorStart.endpointNodeId, 's1');
+  assert.equal(node.connectorEnd.endpointNodeId, 't1');
+  assert.equal(node.name, '流程节点 → 说明文案');
+});
+
+test('existing connector condition context follows native endpoints without changing its color', async () => {
+  const f = fixture();
+  Object.assign(f.b, { type: 'SHAPE_WITH_TEXT', shapeType: 'DIAMOND', name: '任意名字' });
+  const existing = f.connector('existing', 'a', 'b');
+  await f.controller.start(); f.select([existing]); await tick();
+  assert.ok(f.messages.some(m => m.type === 'condition-context' && m.condition));
+  assert.equal(f.state().draft?.color, '#3354FF');
+  assert.equal(existing.text.characters, ''); assert.equal(f.undo, 0);
+});
+
+test('late endpoint recognition cannot update a new selection', async () => {
+  const f = fixture(); const existing = f.connector('existing', 'a', 'b');
+  const lookup = f.api.getNodeByIdAsync;
+  let release!: () => void;
+  f.api.getNodeByIdAsync = async id => { await new Promise<void>(resolve => { release = resolve; }); return lookup(id); };
+  // Use one bound endpoint so the delayed lookup has one completion.
+  existing.connectorEnd = { position: { x: 0, y: 0 } };
+  await f.controller.start(); f.select([existing]); f.select([f.a]); release(); await tick();
+  assert.equal(f.messages.some(m => m.type === 'condition-context'), false);
+});
+
+test('batch Gesture results have a distinct selection kind and preserve target metadata', async () => {
+  const f = fixture();
+  (f.api.currentPage as any).type = 'PAGE';
+  f.a.type = 'RECTANGLE'; f.b.type = 'RECTANGLE';
+  (f.api as any).viewport = { center: { x: 0, y: 0 } };
+  let count = 0;
+  (f.api as any).importComponentByKeyAsync = async (key: string) => ({ key, name: '单指单击', createInstance() {
+    return { id: 'gesture-' + ++count, type: 'INSTANCE', name: '单指单击', width: 160, height: 160, parent: f.api.currentPage, removed: false, remove() { this.removed = true; } };
+  } });
+  await f.controller.start(); f.controller.receive({ type: 'ready' }); await tick();
+  f.select([f.a, f.b]);
+  f.controller.receive({ type: 'insert-gesture', gestureId: 'gesture-44103-509', requestId: 77 }); await tick();
+  assert.equal(f.state().kind, 'gesture');
+  assert.deepEqual(f.api.currentPage.selection.map((node: any) => node.id), ['gesture-1', 'gesture-2']);
+  assert.ok(f.messages.some(m => m.type === 'gesture-result' && m.requestId === 77 && m.nodes?.length === 2));
+  assert.equal(f.clones, 0);
 });

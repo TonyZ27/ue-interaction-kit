@@ -1,0 +1,40 @@
+{
+  "capturedOn": "2026-11-16",
+  "cardReference": {
+    "fileKey": "CCyBxZhUwZ8zSEUoG7TBMt",
+    "nodeId": "36:11336",
+    "width": 338,
+    "padding": 12,
+    "gap": 10,
+    "radius": 20,
+    "border": "#EBE6F1",
+    "originalBackground": "#FBFBFB",
+    "implementation": "Use existing Flow card tokens, including --card-background (#FAF7FF). Do not restore old reference background."
+  },
+  "optionReference": {
+    "fileKey": "CCyBxZhUwZ8zSEUoG7TBMt",
+    "nodeId": "75:3377",
+    "size": 56,
+    "radius": 8,
+    "background": "rgba(0,0,0,0.06)",
+    "gap": 8,
+    "preview": {
+      "width": 40,
+      "height": 40,
+      "sourceWidth": 160,
+      "sourceHeight": 160,
+      "note": "Intentional UI thumbnail scale only; inserted instance uses source component defaults."
+    },
+    "label": {
+      "fontFamily": "Inter",
+      "fontStyle": "Regular",
+      "fontSize": 6,
+      "opacity": 0.6,
+      "referenceTop": 41,
+      "alignment": "center",
+      "text": "Use catalog component names; reference sample label differs from source name."
+    },
+    "layout": "wrap in source order; 5 options per row at 312px inner width; 39 options form 8 rows",
+    "states": "Reuse Flowchart hover, focus-visible and disabled behavior; operations use shared global toast. Do not add search, tabs or extra controls."
+  }
+}

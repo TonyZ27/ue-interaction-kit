@@ -1,9 +1,19 @@
 import { type Draft, type SelectionState } from '../shared';
 type Bounds = { x: number; y: number; width: number; height: number };
-type Selected = { id: string; type: string; name: string; absoluteBoundingBox?: Bounds | null };
+type Selected = { id: string; type: string; name: string; shapeType?: string; absoluteBoundingBox?: Bounds | null };
+const NON_CONNECTABLE_TYPES = new Set(['CONNECTOR', 'GROUP', 'SLICE', 'PAGE', 'DOCUMENT']);
+
+export function isConnectableType(type: string): boolean {
+  return !NON_CONNECTABLE_TYPES.has(type);
+}
+
+export function isConditionNode(node: { type: string; shapeType?: string }): boolean {
+  return node.type === 'SHAPE_WITH_TEXT' && node.shapeType === 'DIAMOND';
+}
+
 export function selectionState(nodes: readonly Selected[], previous: SelectionState | undefined, revision: number): SelectionState {
   const base = { revision, ids: nodes.map(n => n.id) };
-  if (nodes.length === 0) return { ...base, kind: 'empty', label: '选择两个 Frame，可框选或 Shift 追加选择' };
+  if (nodes.length === 0) return { ...base, kind: 'empty', label: '选择两个对象，可框选或 Shift 追加选择' };
   const connectors = nodes.filter(n => n.type === 'CONNECTOR');
   if (connectors.length > 0) {
     return {
@@ -13,11 +23,12 @@ export function selectionState(nodes: readonly Selected[], previous: SelectionSt
       label: connectors.length === 1 ? '编辑选中的 Connector' : `编辑选中的 ${connectors.length} 个 Connector`,
     };
   }
-  if (nodes.length === 1 && nodes[0].type === 'FRAME') return { ...base, kind: 'one', label: `起点：${nodes[0].name} · Shift 选择终点` };
-  if (nodes.length === 2 && nodes.every(n => n.type === 'FRAME')) {
+  if (nodes.length === 1 && isConnectableType(nodes[0].type)) return { ...base, kind: 'one', label: `起点：${nodes[0].name} · Shift 选择终点` };
+  if (nodes.length === 2 && nodes.every(n => isConnectableType(n.type))) {
+    const condition = nodes.some(isConditionNode);
     if (previous?.kind === 'one' && base.ids.includes(previous.ids[0])) {
       const start = previous.ids[0];
-      return { ...base, ids: [start, base.ids.find(id => id !== start)!], kind: 'pair', label: '已选择起点和终点' };
+      return { ...base, ids: [start, base.ids.find(id => id !== start)!], kind: 'pair', condition, label: '已选择起点和终点' };
     }
     const [a, b] = nodes;
     const from = a.absoluteBoundingBox;
@@ -28,9 +39,9 @@ export function selectionState(nodes: readonly Selected[], previous: SelectionSt
       const dy = to.y + to.height / 2 - from.y - from.height / 2;
       if ((Math.abs(dx) >= Math.abs(dy) ? dx : dy) < 0) ordered = [b, a];
     }
-    return { ...base, ids: ordered.map(n => n.id), kind: 'pair', label: `${ordered[0].name} → ${ordered[1].name}` };
+    return { ...base, ids: ordered.map(n => n.id), kind: 'pair', condition, label: `${ordered[0].name} → ${ordered[1].name}` };
   }
-  return { ...base, kind: 'invalid', label: '仅支持两个 Frame，或原生 Connector' };
+  return { ...base, kind: 'invalid', label: '仅支持两个对象，或原生 Connector' };
 }
 export function magnets(start: Bounds, end: Bounds): ['LEFT' | 'RIGHT' | 'TOP' | 'BOTTOM', 'LEFT' | 'RIGHT' | 'TOP' | 'BOTTOM'] {
   const dx = end.x + end.width / 2 - start.x - start.width / 2;

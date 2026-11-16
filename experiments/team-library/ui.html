@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>Team Library Probe</title>
+<style>body{font:14px system-ui;padding:16px;color:#222}h2{font-size:20px}button{padding:9px;margin:0 6px 10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}p{line-height:1.6}</style>
+<h2>团队组件库 · 只读来源验证</h2>
+<p>来源：Library / 单指单击。只在 Kit 的 Test 页面创建实例和解除实例的副本；不修改、发布 Library。暂不验证 Connector / Text Shape。</p>
+<button data-type="run">导入并验证手势组件</button><button data-type="inspect">检查上次结果</button><button data-type="cleanup">清理本实验结果</button><button data-type="foundation">打开 Foundation 独立验证</button><button data-type="close">关闭</button>
+<pre id="log">等待运行。关闭后重新打开，点击“检查上次结果”可检查节点是否保留。</pre>
+<script>
+const buttons = [...document.querySelectorAll('button')];
+const log = document.getElementById('log');
+let timer;
+buttons.forEach(button => button.onclick = () => {
+  if (button.dataset.type !== 'close') {
+    buttons.filter(b => b.dataset.type !== 'close').forEach(b => b.disabled = true);
+    log.textContent = '运行中…';
+    timer = setTimeout(() => { log.textContent += '\n等待超过 20 秒；请保留插件以接收结果，或关闭后重试。'; }, 20000);
+  }
+  parent.postMessage({ pluginMessage: { type: button.dataset.type } }, '*');
+});
+onmessage = event => {
+  const message = event.data?.pluginMessage;
+  if (message?.status) log.textContent = message.status;
+  if (message?.result) {
+    clearTimeout(timer);
+    log.textContent = JSON.stringify(message.result, null, 2);
+    buttons.forEach(b => b.disabled = false);
+  }
+};
+</script></html>

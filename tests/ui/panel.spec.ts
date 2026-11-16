@@ -5,18 +5,33 @@ async function boot(page: Page, auto = true) {
   await page.addInitScript(({ auto }) => {
     const w = window as any;
     w.requests = [];
+    w.toasts = [];
     w.reply = (message: unknown) => window.dispatchEvent(new MessageEvent('message', { data: { pluginMessage: message }, source: null }));
     window.addEventListener('message', event => {
       const m = event.data?.pluginMessage;
       if (m?.type === 'ready') {
         w.reply({ type: 'init', settings: { auto, colors: [] } });
-        w.reply({ type: 'selection', selection: { revision: 1, kind: 'empty', ids: [], label: '选择两个 Frame，可框选或 Shift 追加选择' } });
+        w.reply({ type: 'foundation', state: { status: 'ready' } });
+        w.reply({ type: 'selection', selection: { revision: 1, kind: 'empty', ids: [], label: '选择两个对象，可框选或 Shift 追加选择' } });
       }
+      if (m?.type === 'toast') w.toasts.push(m);
       if (m?.type === 'apply') {
         w.requests.push(m);
         if (!w.deferResult) w.reply({ type: 'result', requestId: m.requestId, revision: m.revision, draft: m.draft });
       }
       if (m?.type === 'settings') w.reply({ type: 'settings-result', requestId: m.requestId, settings: m.settings });
+      if (m?.type === 'insert-gesture') {
+        w.requests.push(m);
+        if (!w.deferResult) {
+          const ids = w.gestureResultIds ?? ['gesture'];
+          w.reply({ type: 'selection', selection: { revision: ++w.gestureRevision || (w.gestureRevision = 100), kind: 'gesture', ids, label: '已选中 Gesture，点击其他手势可替换' } });
+          w.reply({ type: 'gesture-result', requestId: m.requestId, nodes: ids.map((id: string) => ({ id, name: 'gesture', parentId: 'page', width: 160, height: 160 })) });
+        }
+      }
+      if (m?.type === 'insert-flowchart') {
+        w.requests.push(m);
+        if (!w.deferResult) w.reply({ type: 'flowchart-result', requestId: m.requestId, node: { id: 'shape', type: 'SHAPE_WITH_TEXT', name: m.kind, parentId: 'page' } });
+      }
     });
   }, { auto });
   await page.goto('http://127.0.0.1:4173');
@@ -33,16 +48,19 @@ for (const auto of [true, false]) {
     await selected(page, { revision: 2, kind: 'pair', ids: ['a', 'b'], label: 'A → B' });
     if (!auto) {
       await expect(page.getByRole('button', { name: 'Connect', exact: true })).toBeEnabled();
+      await expect(page.locator('.selection-hint')).toHaveCount(0);
       expect(await page.evaluate(() => (window as any).requests.length)).toBe(0);
       await page.getByRole('button', { name: 'Connect', exact: true }).click();
     }
     await expect.poll(() => page.evaluate(() => (window as any).requests.length)).toBe(1);
+    await expect.poll(() => page.evaluate(() => (window as any).toasts)).toEqual([{ type: 'toast', message: '正在连接…', error: false }]);
     expect(await page.evaluate(() => (window as any).requests[0].draft)).toEqual({ number: '', content: '', color: '#3354FF' });
   });
 }
 
 test('360px design layout, exact endpoint assets, enabled/disabled controls', async ({ page }) => {
   await boot(page);
+  await expect(page.getByRole('navigation', { name: '功能场景' })).toHaveText('Flow');
   await expect(page.locator('.connector-card')).toHaveCSS('border-radius', '20px');
   expect(await page.locator('.connector-card').boundingBox()).toMatchObject({ width: 338, x: 11, y: 58 });
   const dimensions = await page.locator('.endpoint img').evaluateAll(images => images.map(img => ({ width: img.getBoundingClientRect().width, height: img.getBoundingClientRect().height, loaded: (img as HTMLImageElement).naturalWidth > 0 })));
@@ -55,6 +73,42 @@ test('360px design layout, exact endpoint assets, enabled/disabled controls', as
   await page.screenshot({ path: 'test-results/panel-auto.png' });
 });
 
+test('both Flow cards share the same surface and layout foundation', async ({ page }) => {
+  await boot(page);
+  const styles = await page.locator('.connector-card, .flowchart-card').evaluateAll(cards => cards.map(card => {
+    const style = getComputedStyle(card);
+    return Object.fromEntries(['backgroundColor', 'border', 'borderRadius', 'padding', 'gap', 'display', 'flexDirection'].map(key => [key, style[key as keyof CSSStyleDeclaration]]));
+  }));
+  expect(styles).toHaveLength(2);
+  expect(styles[1]).toEqual(styles[0]);
+  expect(styles[0]).toMatchObject({ backgroundColor: 'rgb(250, 247, 255)', borderRadius: '20px', padding: '12px', gap: '10px' });
+});
+
+test('Flowchart appears below Connector and restores its buttons after native insert failure', async ({ page }) => {
+  await boot(page);
+  const first = await page.locator('.connector-card').boundingBox();
+  expect(await page.locator('.flowchart-card').boundingBox()).toMatchObject({ width: 338, height: 107, y: first!.y + first!.height + 10 });
+  await page.getByRole('button', { name: '插入流程', exact: true }).click();
+  await expect(page.getByRole('button', { name: '插入条件', exact: true })).toBeEnabled();
+  await page.evaluate(() => { (window as any).deferResult = true; });
+  await page.getByRole('button', { name: '插入条件', exact: true }).click();
+  await expect(page.getByRole('button', { name: '插入流程', exact: true })).toBeDisabled();
+  await expect(page.locator('.flowchart-status')).toHaveCount(0);
+  await expect(page.getByText('正在插入…')).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => (window as any).toasts)).toEqual([
+    { type: 'toast', message: '正在插入…', error: false },
+    { type: 'toast', message: '正在插入…', error: false },
+  ]);
+  await expect.poll(() => page.evaluate(() => (window as any).requests.length)).toBe(2);
+  await page.evaluate(() => {
+    const w = window as any; const last = w.requests.at(-1);
+    w.reply({ type: 'flowchart-result', requestId: last.requestId, error: '插入失败，请重试' });
+  });
+  await expect(page.locator('.flowchart-card').getByRole('alert')).toHaveText('插入失败，请重试');
+  await expect(page.getByRole('button', { name: '插入条件', exact: true })).toBeEnabled();
+  expect(await page.evaluate(() => (window as any).requests.map((m: any) => m.kind))).toEqual(['process', 'condition']);
+});
+
 test('typing continues during a pending auto update and the newer draft is then submitted', async ({ page }) => {
   await boot(page);
   await page.evaluate(() => { (window as any).deferResult = true; });
@@ -62,6 +116,8 @@ test('typing continues during a pending auto update and the newer draft is then 
   const input = page.getByRole('textbox', { name: '内容', exact: true });
   await input.fill('第一段');
   await expect.poll(() => page.evaluate(() => (window as any).requests.length)).toBe(1);
+  await expect(page.getByText('正在连接或更新…')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).toasts)).toEqual([]);
   await expect(input).toBeFocused();
   await input.fill('第一段加第二段');
   await page.evaluate(() => {
@@ -98,6 +154,7 @@ test('manual drafts are discarded when selection changes', async ({ page }) => {
   await expect(page.getByRole('textbox', { name: '内容', exact: true })).toHaveValue('另一条');
   await page.getByRole('button', { name: 'Update connector', exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).requests.length)).toBe(1);
+  await expect.poll(() => page.evaluate(() => (window as any).toasts)).toEqual([{ type: 'toast', message: '正在更新连线…', error: false }]);
   expect(await page.evaluate(() => (window as any).requests[0].revision)).toBe(3);
 });
 
@@ -142,5 +199,176 @@ test('custom palette supports add, tooltip, edit and removal without connector w
   await page.getByRole('button', { name: '编辑自定义颜色 1' }).click();
   await page.getByRole('button', { name: '移除', exact: true }).click();
   await expect(page.getByRole('button', { name: '添加自定义颜色 1' })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).requests.length)).toBe(0);
+});
+
+for (const control of ['插入流程', '设置 Foundation', 'Auto connect']) {
+  test(`first use of ${control} opens Foundation setup without running a feature`, async ({ page }) => {
+    await boot(page);
+    await page.evaluate(() => (window as any).reply({ type: 'foundation', state: { status: 'missing' } }));
+    if (control === 'Auto connect') await page.getByRole('switch').click();
+    else await page.getByRole('button', { name: control, exact: true }).click();
+    await expect(page.getByRole('main', { name: 'Foundation 初始化' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Copy Foundation', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '文件需要设置一次Foundation即可使用' })).toBeVisible();
+    await expect(page.getByText('Copy Foundation -> 点击画板-> Cmd/Ctrl+V', { exact: true })).toBeVisible();
+    await expect(page.getByText('Tutorial 内容待完善 · TODO', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Foundation 与 Tutorial 将自动收纳到独立资源页，不占用工作画布。', { exact: true })).toHaveCount(0);
+    expect(await page.evaluate(() => (window as any).requests.length)).toBe(0);
+  });
+}
+
+test('Copy Foundation writes native HTML and setup completes without replaying the old selection', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.reply({ type: 'foundation', state: { status: 'missing' } });
+    // Exercise the copy handler in isolation; actual Figma paste requires manual acceptance.
+    document.execCommand = () => {
+      const clipboardData = new DataTransfer();
+      document.dispatchEvent(new ClipboardEvent('copy', { clipboardData, cancelable: true }));
+      w.copiedHTML = clipboardData.getData('text/html');
+      return true;
+    };
+  });
+  await selected(page, { revision: 2, kind: 'pair', ids: ['a', 'b'], label: 'A → B' });
+  await page.getByRole('button', { name: 'Copy Foundation', exact: true }).click();
+  expect(await page.evaluate(() => (window as any).copiedHTML)).toContain('(figma)');
+  await expect(page.getByRole('status')).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => (window as any).toasts)).toEqual([{ type: 'toast', message: '已复制 Foundation，请点击画板并按 Cmd/Ctrl+V 粘贴。', error: false }]);
+  await expect(page.getByRole('button', { name: '我已粘贴，重新检查' })).toHaveCount(0);
+  await page.evaluate(() => (window as any).reply({ type: 'foundation', state: { status: 'ready' } }));
+  await expect(page.getByRole('heading', { name: 'Connector', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).requests.length)).toBe(0);
+  await selected(page, { revision: 3, kind: 'pair', ids: ['c', 'd'], label: 'C → D' });
+  await expect.poll(() => page.evaluate(() => (window as any).requests.length)).toBe(1);
+});
+
+test('Foundation loss immediately routes the panel back to recovery', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => (window as any).reply({ type: 'foundation', required: true, state: { status: 'missing', error: 'Foundation 已丢失' } }));
+  await expect(page.getByRole('button', { name: 'Copy Foundation', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Connector', exact: true })).toHaveCount(0);
+  await page.screenshot({ path: 'test-results/foundation-setup.png' });
+});
+
+test('recovering Foundation never clears the selected connector label automatically', async ({ page }) => {
+  await boot(page);
+  await selected(page, { revision: 2, kind: 'connector', ids: ['existing'], label: '编辑连线', draft: { number: 'A', content: '保留内容', color: '#3354FF' } });
+  await page.evaluate(() => {
+    const w = window as any;
+    w.reply({ type: 'foundation', required: true, state: { status: 'missing' } });
+    w.reply({ type: 'foundation', state: { status: 'ready' } });
+  });
+  await page.waitForTimeout(350);
+  expect(await page.evaluate(() => (window as any).requests.length)).toBe(0);
+  await expect(page.getByRole('textbox', { name: '内容', exact: true })).toHaveValue('保留内容');
+});
+
+for (const auto of [true, false]) {
+  test(`condition pair picks purple and keeps the tag out of the ${auto ? 'automatic' : 'manual'} label`, async ({ page }) => {
+    await boot(page, auto);
+    await selected(page, { revision: 2, kind: 'pair', ids: ['a', 'condition'], label: 'A → 条件', condition: true });
+    await expect(page.locator('.condition-tag')).toHaveText('条件');
+    await expect(page.getByRole('button', { name: '条件', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('textbox', { name: '内容', exact: true })).toHaveValue('');
+    if (!auto) await page.getByRole('button', { name: 'Connect', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => (window as any).requests.length)).toBe(1);
+    expect(await page.evaluate(() => (window as any).requests[0].draft)).toEqual({ number: '', content: '', color: '#905EFF' });
+    const contentInput = page.getByRole('textbox', { name: '内容', exact: true });
+    await contentInput.focus();
+    await expect(page.locator('.content-field.with-condition')).toHaveCSS('outline-style', 'solid');
+    await expect(page.locator('.content-field.with-condition')).toHaveCSS('outline-width', '2px');
+    await expect(contentInput).toHaveCSS('outline-style', 'none');
+    const field = await page.locator('.content-field').boundingBox();
+    const input = await contentInput.boundingBox();
+    expect(input!.width).toBeGreaterThan(30);
+    expect(input!.x + input!.width).toBeLessThanOrEqual(field!.x + field!.width);
+    await page.screenshot({ path: `test-results/condition-${auto ? 'auto' : 'manual'}.png` });
+  });
+}
+
+test('condition pair disables non-purple colors; ordinary pairs restore all colors and default', async ({ page }) => {
+  await boot(page, false);
+  await selected(page, { revision: 2, kind: 'pair', ids: ['a', 'condition'], label: '条件', condition: true });
+  await expect(page.locator('.condition-tag')).toBeVisible();
+  await expect(page.getByRole('button', { name: '条件', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: '条件', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  for (const name of ['Default', '不可撤回', '警告', '添加自定义颜色 1']) {
+    await expect(page.getByRole('button', { name, exact: true })).toBeDisabled();
+  }
+  await selected(page, { revision: 3, kind: 'pair', ids: ['c', 'd'], label: '普通', condition: false });
+  await expect(page.locator('.condition-tag')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Default', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  for (const name of ['Default', '不可撤回', '警告', '条件', '添加自定义颜色 1']) {
+    await expect(page.getByRole('button', { name, exact: true })).toBeEnabled();
+  }
+});
+
+test('endpoint context only changes the tag and never resets current input or color', async ({ page }) => {
+  await boot(page, false);
+  await selected(page, { revision: 2, kind: 'connector', ids: ['existing'], label: '编辑连线', draft: { number: '', content: '原有文案', color: '#F8B52C' } });
+  await page.getByRole('textbox', { name: '内容', exact: true }).fill('正在输入');
+  await page.evaluate(() => (window as any).reply({ type: 'condition-context', revision: 2, condition: true }));
+  await expect(page.locator('.condition-tag')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: '内容', exact: true })).toHaveValue('正在输入');
+  await expect(page.getByRole('button', { name: '警告', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => (window as any).requests.length)).toBe(0);
+  await selected(page, { revision: 3, kind: 'one', ids: ['a'], label: 'A' });
+  await page.evaluate(() => (window as any).reply({ type: 'condition-context', revision: 2, condition: true }));
+  await expect(page.locator('.condition-tag')).toHaveCount(0);
+});
+
+test('Gesture renders 39 local previews in five columns and shares Flow card styling', async ({ page }) => {
+  await boot(page);
+  const card = page.getByRole('region', { name: 'Gesture', exact: true });
+  await expect(card.getByRole('button')).toHaveCount(39);
+  const images = await card.locator('img').evaluateAll(nodes => nodes.map(node => ({ loaded: (node as HTMLImageElement).naturalWidth > 0, width: node.getBoundingClientRect().width, height: node.getBoundingClientRect().height })));
+  expect(images).toHaveLength(39);
+  expect(images.every(image => image.loaded && image.width === 40 && image.height === 40)).toBe(true);
+  const buttons = await card.getByRole('button').evaluateAll(nodes => nodes.slice(0, 6).map(node => ({ x: node.getBoundingClientRect().x, y: node.getBoundingClientRect().y, width: node.getBoundingClientRect().width, height: node.getBoundingClientRect().height })));
+  expect(buttons.map(button => button.x)).toEqual([24, 88, 152, 216, 280, 24]);
+  expect(buttons[5].y - buttons[0].y).toBe(64);
+  expect(buttons.every(button => button.width === 56 && button.height === 56)).toBe(true);
+  await expect(card).toHaveCSS('background-color', 'rgb(250, 247, 255)');
+  await page.screenshot({ path: 'test-results/gesture-card.png', fullPage: true });
+});
+
+test('Gesture results do not trigger auto-connect and subsequent clicks send another gesture choice', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => { (window as any).gestureResultIds = ['gesture-a', 'gesture-b']; });
+  await page.getByRole('button', { name: '插入或替换单指单击', exact: true }).click();
+  await page.getByRole('button', { name: '插入或替换双指旋转', exact: true }).click();
+  await page.waitForTimeout(350);
+  expect(await page.evaluate(() => (window as any).requests.map((request: any) => request.type))).toEqual(['insert-gesture', 'insert-gesture']);
+  expect(await page.evaluate(() => (window as any).requests[1].gestureId)).toBe('gesture-44103-836');
+});
+
+test('Gesture busy state blocks concurrent actions and a matching failure releases it', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => { (window as any).deferResult = true; });
+  await page.getByRole('button', { name: '插入或替换单指单击', exact: true }).click();
+  await expect(page.locator('.gesture-card')).toHaveAttribute('aria-busy', 'true');
+  await expect.poll(() => page.evaluate(() => (window as any).requests.length)).toBe(1);
+  await expect(page.getByRole('button', { name: '插入流程', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '插入或替换双指旋转', exact: true })).toBeDisabled();
+  await page.evaluate(() => {
+    const w = window as any;
+    w.reply({ type: 'gesture-result', requestId: 9999, error: '过期响应' });
+  });
+  await expect(page.locator('.gesture-card')).toHaveAttribute('aria-busy', 'true');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.reply({ type: 'gesture-result', requestId: w.requests.at(-1).requestId, error: '批量已撤回' });
+  });
+  await expect(page.getByRole('button', { name: '插入或替换双指旋转', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: '插入流程', exact: true })).toBeEnabled();
+});
+
+test('Gesture entry uses the same Foundation gate', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => (window as any).reply({ type: 'foundation', state: { status: 'missing' } }));
+  await page.getByRole('button', { name: '插入或替换单指单击', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Copy Foundation', exact: true })).toBeVisible();
   expect(await page.evaluate(() => (window as any).requests.length)).toBe(0);
 });

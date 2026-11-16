@@ -8,7 +8,9 @@
     "build": "tsc --noEmit && vite build && node scripts/build-plugin.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts && node --test experiments/native-connector/probe.test.cjs",
-    "test:ui": "playwright test"
+    "test:ui": "npm run build:flowchart && playwright test",
+    "build:flowchart": "node experiments/flowchart/build.mjs",
+    "test:flowchart": "node --test experiments/flowchart/flowchart.test.cjs"
   },
   "dependencies": {
     "react": "^19.3.1",

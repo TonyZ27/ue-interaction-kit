@@ -17,7 +17,8 @@
 
 ## Product and Design
 
-- Follow `docs/design_prd.md` for feature logic; resolve material conflicts with the user's current requirements before implementation.
+- Before changing product functionality in code, update `docs/design_prd.md` with the confirmed requirements, scope, behavior, and acceptance criteria; resolve material requirement conflicts first.
+- Record future or deferred features in `docs/design_prd.md` with their intended purpose, known scope, open questions, and an explicit deferred status outside the current implementation scope; recording them does not authorize development.
 - Reuse the layout, controls, interaction states, and assets in `src/ui/App.tsx`, `src/ui/style.css`, and `src/ui/assets/` when extending the Kit design.
 - Update the relevant reference document when authorized changes alter its product rules, behavior, or limitations.
 
