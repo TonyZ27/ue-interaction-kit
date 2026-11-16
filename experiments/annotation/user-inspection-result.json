@@ -1,0 +1,46 @@
+{
+  "success": true,
+  "frameId": "80:3940",
+  "instances": [
+    {
+      "id": "80:3948",
+      "parentId": "80:3940",
+      "width": 120,
+      "height": 120,
+      "remote": true,
+      "key": "16d1288239717179825058c8078a749f9a2bf2ee"
+    },
+    {
+      "id": "80:3953",
+      "parentId": "80:3940",
+      "width": 120,
+      "height": 120,
+      "remote": true,
+      "key": "16d1288239717179825058c8078a749f9a2bf2ee"
+    },
+    {
+      "id": "80:3958",
+      "parentId": "80:3940",
+      "width": 120,
+      "height": 120,
+      "remote": true,
+      "key": "16d1288239717179825058c8078a749f9a2bf2ee"
+    },
+    {
+      "id": "80:3963",
+      "parentId": "80:3940",
+      "width": 120,
+      "height": 120,
+      "remote": true,
+      "key": "16d1288239717179825058c8078a749f9a2bf2ee"
+    },
+    {
+      "id": "80:3968",
+      "parentId": "80:3940",
+      "width": 120,
+      "height": 120,
+      "remote": true,
+      "key": "16d1288239717179825058c8078a749f9a2bf2ee"
+    }
+  ]
+}

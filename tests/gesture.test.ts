@@ -11,6 +11,7 @@ function fixture() {
   let undos = 0;
   let creates = 0;
   let failSwap = false;
+  let failScale = false;
   function container(type: string, id: string, parent?: any) {
     const node: any = { type, id, name: id, parent: null, locked: false, removed: false, children: [], layoutMode: 'NONE',
       absoluteTransform: [[1, 0, 100], [0, 1, 200]], absoluteBoundingBox: { x: 100, y: 200, width: 500, height: 400 },
@@ -32,6 +33,8 @@ function fixture() {
       absoluteBoundingBox: { x: 20, y: 30, width: 160, height: 160 },
       get x() { return this.relativeTransform[0][2]; }, set x(value: number) { this.relativeTransform[0][2] = value; },
       get y() { return this.relativeTransform[1][2]; }, set y(value: number) { this.relativeTransform[1][2] = value; },
+      strokeWeight: 4, childWidth: 80, scales: [] as number[],
+      rescale(scale: number) { this.scales.push(scale); this.width *= scale; this.height *= scale; this.strokeWeight *= scale; this.childWidth *= scale; if (failScale) throw new Error('scale failed'); },
       async getMainComponentAsync() { return this.main; },
       swapComponent(component: any) { this.main = component; if (failSwap) throw new Error('swap failed'); this.width = 160; this.height = 160; },
       resize(width: number, height: number) { this.width = width; this.height = height; },
@@ -54,8 +57,8 @@ function fixture() {
     { type: 'SHAPE_WITH_TEXT', name: 'ue-kit:process:v1' }, { type: 'SHAPE_WITH_TEXT', name: 'ue-kit:condition:v1' },
     { type: 'FRAME', id: 'carrier', name: 'ue-kit:connector-carrier:v1', children: [{ type: 'CONNECTOR', name: 'ue-kit:connector:v1', connectorStart: {}, connectorEnd: {} }] },
   ] } as any);
-  async function run() { return insertGestures(api, gestures[0].id, captureGestureTarget(api), foundation); }
-  return { api, page, frame, inner, target, instance, component, foundation, all, run, failSwap() { failSwap = true; }, get undos() { return undos; }, get creates() { return creates; } };
+  async function run(size?: number) { return insertGestures(api, gestures[0].id, captureGestureTarget(api), foundation, size); }
+  return { api, page, frame, inner, target, instance, component, foundation, all, run, failSwap() { failSwap = true; }, failScale() { failScale = true; }, get undos() { return undos; }, get creates() { return creates; } };
 }
 
 test('catalog contains 39 unique Library keys and complete local SVGs', () => {
@@ -137,4 +140,36 @@ test('invalid options and missing Foundation cannot mutate the canvas', async ()
   await assert.rejects(insertGestures(f.api, 'unknown', captureGestureTarget(f.api), f.foundation), /未知/);
   (f.foundation.root as any).removed = true;
   await assert.rejects(f.run(), /Foundation 已丢失/); assert.equal(f.creates, 0);
+});
+
+
+test('custom size uses Scale for internal geometry and final viewport placement', async () => {
+  const f = fixture(); const [node] = await f.run(80);
+  assert.equal(node.width, 80); assert.equal(node.height, 80);
+  assert.deepEqual(node.scales, [.5]); assert.equal(node.childWidth, 40); assert.equal(node.strokeWeight, 2);
+  assert.equal(node.x, 960); assert.equal(node.y, 460);
+});
+
+test('custom size applies to new members of a mixed batch and preserves replacement size', async () => {
+  const f = fixture(); const existing = f.instance('existing', gestures[1].componentKey);
+  existing.resize(240, 240); f.page.selection = [existing, f.target];
+  const [replacement, inserted] = await f.run(320);
+  assert.equal(replacement.id, existing.id); assert.equal(replacement.width, 240);
+  assert.deepEqual(replacement.scales, []);
+  assert.equal(inserted.width, 320); assert.equal(inserted.height, 320);
+  assert.equal(inserted.parent, f.frame); assert.equal(inserted.x, -50); assert.equal(inserted.y, -80);
+});
+
+test('invalid custom size rejects before importing or writing a node', async () => {
+  for (const size of [NaN, Infinity, -1, 0, 1]) {
+    const f = fixture(); let imports = 0;
+    f.api.importComponentByKeyAsync = async () => { imports++; return f.component; };
+    await assert.rejects(f.run(size), /尺寸/); assert.equal(imports, 0); assert.equal(f.creates, 0);
+  }
+});
+
+test('a Scale failure rolls back the new instance', async () => {
+  const f = fixture(); f.failScale();
+  await assert.rejects(f.run(80), /scale failed/);
+  assert.equal(f.undos, 1); assert.ok(f.all.filter((node: any) => node.id.startsWith('created-')).every((node: any) => node.removed));
 });

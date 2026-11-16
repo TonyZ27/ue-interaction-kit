@@ -1,0 +1,13 @@
+{
+  "success": true,
+  "frameId": "96:5219",
+  "notes": [
+    { "id": "96:5222", "size": "Small", "type": "Update", "version": "1.2.3", "content": "中文交付说明", "href": "", "x": 3920, "y": 500, "width": 2760, "height": 1100, "parentId": "96:5219", "key": "af41e7da4c3bc435abc57e846f791362313a7b85", "remote": true, "locked": true, "hyperlink": null },
+    { "id": "96:5235", "size": "Medium", "type": "New", "version": "1.2.3", "content": "", "href": "https://www.figma.com/", "x": 3820, "y": 2600, "width": 2961, "height": 1300, "parentId": "96:5219", "key": "a556a16aef744c063a232e2b654efd62471cf044", "remote": true, "locked": true, "hyperlink": { "type": "URL", "value": "https://www.figma.com/" } },
+    { "id": "96:5248", "size": "Medium", "type": "Remove", "version": "1.2.3", "content": "中文交付说明", "href": "https://www.figma.com/", "x": 3820, "y": 4800, "width": 8079, "height": 1300, "parentId": "96:5219", "key": "a556a16aef744c063a232e2b654efd62471cf044", "remote": true, "locked": true, "hyperlink": { "type": "URL", "value": "https://www.figma.com/" } },
+    { "id": "96:5261", "size": "Large", "type": "TBD", "version": "1.2.3", "content": "中文交付说明", "href": "https://www.figma.com/", "x": 3620, "y": 6800, "width": 8480, "height": 1700, "parentId": "96:5219", "key": "40d7c01fa2f9222490c85fe07803497fad5d0f9e", "remote": true, "locked": true, "hyperlink": { "type": "URL", "value": "https://www.figma.com/" } },
+    { "id": "96:5274", "size": "Small", "type": "Type5", "version": "1.2.3", "content": "中文交付说明", "href": "https://www.figma.com/", "x": 3920, "y": 9300, "width": 1000, "height": 1100, "parentId": "96:5219", "key": "af41e7da4c3bc435abc57e846f791362313a7b85", "remote": true, "locked": true, "hyperlink": { "type": "URL", "value": "https://www.figma.com/" } },
+    { "id": "96:5288", "size": "Small", "type": "Update", "version": "2", "content": "Auto layout", "href": "", "x": 3920, "y": 11900, "width": 1400, "height": 800, "parentId": "96:5285", "key": "af41e7da4c3bc435abc57e846f791362313a7b85", "remote": true, "locked": true, "hyperlink": null },
+    { "id": "96:5301", "size": "Small", "type": "New", "version": "3.1", "content": "旋转容器", "href": "https://www.figma.com/", "x": 7729.8076171875, "y": 11609.8076171875, "width": 1192.8203105926514, "height": 1119.6152329444885, "parentId": "96:5299", "key": "af41e7da4c3bc435abc57e846f791362313a7b85", "remote": true, "locked": true, "hyperlink": { "type": "URL", "value": "https://www.figma.com/" } }
+  ]
+}

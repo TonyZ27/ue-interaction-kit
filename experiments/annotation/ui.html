@@ -1,0 +1,5 @@
+<!doctype html><html lang="zh"><meta charset="UTF-8"><style>body{font:12px system-ui;padding:12px}button{margin:0 8px 10px 0;padding:8px}textarea{width:100%;height:330px;box-sizing:border-box}</style>
+<p>仅操作 Kit / Test 页本实验创建的测试区，Library 只读。</p>
+<button onclick="send('run')">Run annotation suite</button><button onclick="send('inspect')">Inspect after reopen</button><button onclick="send('cleanup')">Clean probe nodes</button>
+<textarea id="result" readonly aria-label="Experiment result"></textarea>
+<script>function send(type){document.querySelector('#result').value='Running…';parent.postMessage({pluginMessage:{type}},'*')}onmessage=e=>{if(e.data.pluginMessage)document.querySelector('#result').value=JSON.stringify(e.data.pluginMessage,null,2)}</script></html>

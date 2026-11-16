@@ -15,16 +15,18 @@ export function captureFlowchartTarget(api: PluginAPI) {
 }
 
 
-export async function insertFlowchart(api: PluginAPI, kind: FlowchartKind, snapshot = captureFlowchartTarget(api)): Promise<FlowchartNodeInfo> {
+export async function insertFlowchart(api: PluginAPI, kind: FlowchartKind, snapshot = captureFlowchartTarget(api), assertActive: () => void = () => {}): Promise<FlowchartNodeInfo> {
   const { page, selection, center, target } = snapshot;
   let clone: ShapeWithTextNode | undefined;
   try {
+    assertActive();
     const foundation = await findFoundation(api);
     const source = foundation[kind];
     const fonts = source.text.fontName === api.mixed
       ? (source.text.characters.length ? source.text.getRangeAllFontNames(0, source.text.characters.length) : [])
       : [source.text.fontName];
     await Promise.all(fonts.map(font => api.loadFontAsync(font)));
+    assertActive();
     if (foundation.root.removed || source.removed) throw new Error('Foundation 已丢失，请重新初始化。');
     validateFoundation(foundation.root);
     let ancestor: BaseNode | null = target;

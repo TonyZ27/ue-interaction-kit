@@ -1,0 +1,5 @@
+.probe-tools { margin: 16px 11px; padding: 12px; border: 1px solid var(--card-border); border-radius: 12px; font-size: 11px; }
+.probe-tools p { margin: 0 0 10px; line-height: 1.5; }
+.probe-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.probe-actions button { border: 1px solid var(--color-control-border); border-radius: 8px; padding: 6px 8px; background: white; font-size: 10px; }
+.probe-tools textarea { width: 100%; height: 150px; margin-top: 12px; font: 10px monospace; }

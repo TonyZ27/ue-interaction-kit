@@ -1,5 +1,9 @@
+import { HandoffNotesCard } from './HandoffNotesCard';
+import type { NoteDraft } from '../notes';
+import type { ToolCard } from '../shared';
+import { Card } from './Card';
 import { useEffect, useRef, useState } from 'react';
-import { conditionColor, emptyDraft, presets, type CustomColor, type Draft, type FlowchartKind, type FoundationState, type FromPlugin, type SelectionState, type Settings } from '../shared';
+import { conditionColor, emptyDraft, presets, type CustomColor, type Draft, type FlowchartOption, type FoundationState, type FromPlugin, type SelectionState, type Settings } from '../shared';
 import { postToPlugin as post } from './ipc';
 import { toast } from './toast';
 import { GestureCard } from './GestureCard';
@@ -66,6 +70,14 @@ function ColorPalette({ colors, color, disabled, conditionOnly = false, onSelect
 const initialSelection: SelectionState = { revision: 0, kind: 'empty', ids: [], label: '正在读取画布选择…' };
 
 export function App() {
+  const [activeCard, setActiveCard] = useState<ToolCard | null>('connector');
+  const active = useRef<ToolCard | null>('connector');
+  const cardEpoch = useRef(0);
+  const requestEpoch = useRef({ connector: 0, flowchart: 0, notes: 0 });
+  const [noteTarget, setNoteTarget] = useState({ valid: false, reason: 'Select frames to add notes' });
+  const [notePending, setNotePending] = useState(false);
+  const [noteError, setNoteError] = useState('');
+  const noteRequest = useRef<number | null>(null);
   const [settings, setSettings] = useState<Settings>({ auto: true, colors: [] });
   const [initialized, setInitialized] = useState(false);
   const [foundation, setFoundation] = useState<FoundationState>({ status: 'checking' });
@@ -86,12 +98,18 @@ export function App() {
   const revision = useRef(0);
   const attemptedPair = useRef(-1);
   const currentSelection = useRef(initialSelection);
+  const connectorRevision = useRef(0);
 
   useEffect(() => {
     const handle = (event: MessageEvent) => {
       // Figma can deliver a null/different event.source; validate the envelope.
       const message = event.data?.pluginMessage as FromPlugin | undefined;
       if (!message || typeof message !== 'object') return;
+      if (message.type === 'note-selection' && message.revision >= revision.current) setNoteTarget({ valid: message.valid, reason: message.reason });
+      if (message.type === 'note-result' && message.requestId === noteRequest.current) {
+        noteRequest.current = null; setNotePending(false);
+        if (requestEpoch.current.notes === cardEpoch.current && active.current === 'notes' && message.revision === revision.current) setNoteError(message.error ?? '');
+      }
       if (message.type === 'foundation') {
         setFoundation(message.state);
         if (message.required) {
@@ -106,11 +124,12 @@ export function App() {
         revision.current = next.revision;
         currentSelection.current = next;
         setSelection(next);
-        setDraft(value => {
+        if (active.current === 'connector') { connectorRevision.current = next.revision; setDraft(value => {
           const nextDraft = preserve ? value : next.draft ?? emptyDraft;
           if (next.kind !== 'pair') return nextDraft;
           return { ...nextDraft, color: next.condition ? conditionColor : nextDraft.color === conditionColor ? emptyDraft.color : nextDraft.color };
         });
+        }
         setError('');
         setComposing(false);
       }
@@ -122,7 +141,7 @@ export function App() {
         if (message.requestId === pendingRequest.current) {
           setPending(false);
           pendingRequest.current = null;
-          if (message.revision === revision.current) {
+          if (requestEpoch.current.connector === cardEpoch.current && active.current === 'connector' && message.revision === revision.current) {
             if (message.error) setError(message.error);
             if (message.draft) {
               // Advance the saved baseline so auto-edit doesn't resubmit forever.
@@ -142,10 +161,11 @@ export function App() {
         setGesturePending(false);
         attemptedPair.current = currentSelection.current.revision;
       }
-      if (message.type === 'flowchart-result' && message.requestId === flowRequest.current) {
+      if ((message.type === 'flowchart-result' || message.type === 'annotation-result') && message.requestId === flowRequest.current) {
         flowRequest.current = null;
         setFlowPending(false);
-        setFlowError(message.error ?? '');
+        if (requestEpoch.current.flowchart === cardEpoch.current && active.current === 'flowchart') setFlowError(message.type === 'flowchart-result' ? message.error ?? '' : '');
+        attemptedPair.current = currentSelection.current.revision;
       }
     };
     window.addEventListener('message', handle);
@@ -153,10 +173,31 @@ export function App() {
     return () => window.removeEventListener('message', handle);
   }, []);
 
+  function changeCard(card: ToolCard, open: boolean) {
+    cardEpoch.current++;
+    active.current = open ? card : null;
+    setActiveCard(active.current);
+    setError(''); setFlowError(''); setNoteError(''); setComposing(false);
+    if (open && card === 'connector') {
+      if (connectorRevision.current !== currentSelection.current.revision) setDraft(currentSelection.current.draft ?? emptyDraft);
+      connectorRevision.current = currentSelection.current.revision;
+      attemptedPair.current = currentSelection.current.revision;
+    }
+    post({ type: 'active-card', card: active.current });
+  }
+
+  function addNote(draft: NoteDraft) {
+    if (active.current !== 'notes' || !allowFeature()) return;
+    const requestId = ++sequence.current; noteRequest.current = requestId; requestEpoch.current.notes = cardEpoch.current;
+    setNotePending(true); setNoteError('');
+    post({ type: 'insert-note', requestId, revision: revision.current, draft });
+  }
+
   function apply(automatic: boolean) {
+    if (active.current !== 'connector') return;
     if (!allowFeature()) return;
     const requestId = ++sequence.current;
-    pendingRequest.current = requestId;
+    pendingRequest.current = requestId; requestEpoch.current.connector = cardEpoch.current;
     setPending(true); setError('');
     if (!automatic || selection.kind === 'pair') {
       toast(selection.kind === 'connector' ? '正在更新连线…' : '正在连接…');
@@ -165,7 +206,7 @@ export function App() {
   }
 
   useEffect(() => {
-    if (setup || foundation.status === 'checking' || !initialized || !settings.auto || pending || flowPending || gesturePending || composing || error) return;
+    if (activeCard !== 'connector' || setup || foundation.status === 'checking' || !initialized || !settings.auto || pending || flowPending || gesturePending || notePending || composing || error) return;
     if (selection.kind === 'pair' && attemptedPair.current !== selection.revision) {
       attemptedPair.current = selection.revision;
       apply(true);
@@ -174,7 +215,7 @@ export function App() {
       const timer = window.setTimeout(() => apply(true), 250);
       return () => window.clearTimeout(timer);
     }
-  }, [initialized, settings.auto, selection, draft, pending, flowPending, gesturePending, composing, error, setup, foundation.status]);
+  }, [activeCard, initialized, settings.auto, selection, draft, pending, flowPending, gesturePending, notePending, composing, error, setup, foundation.status]);
 
   useEffect(() => {
     if (!setup || foundation.status !== 'ready') return;
@@ -191,26 +232,31 @@ export function App() {
     return false;
   }
 
-  function insertShape(kind: FlowchartKind) {
+  function insertShape(kind: FlowchartOption) {
+    if (active.current !== 'flowchart') return;
     if (!allowFeature()) return;
     const requestId = ++sequence.current;
-    flowRequest.current = requestId;
+    flowRequest.current = requestId; requestEpoch.current.flowchart = cardEpoch.current;
     setFlowPending(true); setFlowError('');
     toast('正在插入…');
-    post({ type: 'insert-flowchart', kind, requestId });
+    attemptedPair.current = selection.revision;
+    if (kind === 'annotation') post({ type: 'insert-annotation', requestId });
+    else post({ type: 'insert-flowchart', kind, requestId });
   }
 
-  function insertGesture(gestureId: GestureId) {
+  function insertGesture(gestureId: GestureId, size?: number) {
+    if (active.current !== 'gesture') return;
     if (!allowFeature()) return;
     const requestId = ++sequence.current;
     gestureRequest.current = requestId;
     attemptedPair.current = selection.revision;
     setGesturePending(true);
     toast('正在插入或替换手势…');
-    post({ type: 'insert-gesture', gestureId, requestId });
+    post({ type: 'insert-gesture', gestureId, ...(size !== undefined ? { size } : {}), requestId });
   }
 
   function saveSettings(next: Settings) {
+    if (active.current !== 'connector') return;
     if (!allowFeature()) return;
     setSettings(next); setError('');
     settingsRequest.current = ++sequence.current;
@@ -218,7 +264,7 @@ export function App() {
   }
 
   const validTarget = selection.kind === 'pair' || selection.kind === 'connector';
-  const inputDisabled = !initialized || flowPending || gesturePending || (pending && selection.kind !== 'connector');
+  const inputDisabled = !initialized || flowPending || gesturePending || notePending || (pending && selection.kind !== 'connector');
   const actionEnabled = initialized && (foundation.status !== 'ready' || (!pending && !flowPending && !gesturePending && !composing && validTarget && (!settings.auto || !!error)));
   const actionText = foundation.status !== 'ready' ? '设置 Foundation' : error && validTarget ? '重试' :
     !settings.auto && validTarget ? (selection.kind === 'connector' ? 'Update connector' : 'Connect') :
@@ -228,13 +274,11 @@ export function App() {
     onWatch={() => post({ type: 'foundation-watch' })} />;
 
   return <div className="app">
-    <nav className="tabs" aria-label="功能场景"><span aria-current="page">Flow</span></nav>
     <main onClickCapture={event => {
-      if (!allowFeature()) { event.preventDefault(); event.stopPropagation(); }
+      if (!(event.target as HTMLElement).closest('.card-header') && !allowFeature()) { event.preventDefault(); event.stopPropagation(); }
     }} onKeyDownCapture={event => {
-      if ((event.key === 'Enter' || event.key === ' ' || event.target instanceof HTMLInputElement) && !allowFeature()) { event.preventDefault(); event.stopPropagation(); }
-    }}><section className="connector-card" aria-labelledby="connector-title">
-      <h1 id="connector-title">Connector</h1>
+      if (!(event.target as HTMLElement).closest('.card-header') && (event.key === 'Enter' || event.key === ' ' || event.target instanceof HTMLInputElement) && !allowFeature()) { event.preventDefault(); event.stopPropagation(); }
+    }}><Card expanded={activeCard === 'connector'} onExpandedChange={open => changeCard('connector', open)} className="connector-card" title="Connector" id="connector">
       <div className="controls">
         <EndpointPreview />
         <input aria-label="编号" placeholder="编号" value={draft.number} disabled={inputDisabled} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onChange={event => setDraft({ ...draft, number: event.target.value })} />
@@ -248,9 +292,10 @@ export function App() {
       <button type="button" className={`action ${actionEnabled ? 'enabled' : ''}`} aria-live="polite" aria-busy={pending} disabled={!actionEnabled} onClick={() => apply(false)}>{actionText}</button>
       {error ? <p className="error" role="alert">{error}</p> : null}
       <div className="divider" />
-      <label className="auto-option"><span>Auto connect</span><input type="checkbox" role="switch" aria-label="Auto connect" checked={settings.auto} disabled={!initialized || pending || gesturePending} onChange={event => saveSettings({ ...settings, auto: event.target.checked })} /><span className="switch" /></label>
-    </section>
-    <FlowchartCard disabled={!initialized || pending || flowPending || gesturePending} pending={flowPending} error={flowError} onInsert={insertShape} />
-    <GestureCard disabled={!initialized || pending || flowPending || gesturePending} pending={gesturePending} onInsert={insertGesture} /></main>
+      <label className="auto-option"><span>Auto connect</span><input type="checkbox" role="switch" aria-label="Auto connect" checked={settings.auto} disabled={!initialized || pending || flowPending || gesturePending || notePending} onChange={event => saveSettings({ ...settings, auto: event.target.checked })} /><span className="switch" /></label>
+    </Card>
+    <FlowchartCard expanded={activeCard === 'flowchart'} onExpandedChange={open => changeCard('flowchart', open)} disabled={!initialized || pending || flowPending || gesturePending || notePending} pending={flowPending} error={flowError} onInsert={insertShape} />
+    <GestureCard expanded={activeCard === 'gesture'} onExpandedChange={open => changeCard('gesture', open)} disabled={!initialized || pending || flowPending || gesturePending || notePending} pending={gesturePending} onInsert={insertGesture} />
+    <HandoffNotesCard expanded={activeCard === 'notes'} onExpandedChange={open => changeCard('notes', open)} disabled={!initialized || pending || flowPending || gesturePending} pending={notePending} target={noteTarget} error={noteError} onAdd={addNote} /></main>
   </div>;
 }

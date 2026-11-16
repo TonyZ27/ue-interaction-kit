@@ -28,6 +28,13 @@ async function boot(page: Page, auto = true) {
           w.reply({ type: 'gesture-result', requestId: m.requestId, nodes: ids.map((id: string) => ({ id, name: 'gesture', parentId: 'page', width: 160, height: 160 })) });
         }
       }
+      if (m?.type === 'insert-annotation') {
+        w.requests.push(m);
+        if (!w.deferResult) {
+          w.reply({ type: 'selection', selection: { revision: 100, kind: 'annotation', ids: ['mark-a', 'mark-b'], label: '已选中标注，点击标注可继续新增' } });
+          w.reply({ type: 'annotation-result', requestId: m.requestId, nodes: ['mark-a', 'mark-b'].map(id => ({ id, name: 'Marking', parentId: 'page', width: 120, height: 120 })) });
+        }
+      }
       if (m?.type === 'insert-flowchart') {
         w.requests.push(m);
         if (!w.deferResult) w.reply({ type: 'flowchart-result', requestId: m.requestId, node: { id: 'shape', type: 'SHAPE_WITH_TEXT', name: m.kind, parentId: 'page' } });
@@ -60,34 +67,41 @@ for (const auto of [true, false]) {
 
 test('360px design layout, exact endpoint assets, enabled/disabled controls', async ({ page }) => {
   await boot(page);
-  await expect(page.getByRole('navigation', { name: '功能场景' })).toHaveText('Flow');
+  await expect(page.getByRole('navigation', { name: '功能场景' })).toHaveCount(0);
   await expect(page.locator('.connector-card')).toHaveCSS('border-radius', '20px');
-  expect(await page.locator('.connector-card').boundingBox()).toMatchObject({ width: 338, x: 11, y: 58 });
+  expect(await page.locator('.connector-card').boundingBox()).toMatchObject({ width: 338, x: 11, y: 10 });
   const dimensions = await page.locator('.endpoint img').evaluateAll(images => images.map(img => ({ width: img.getBoundingClientRect().width, height: img.getBoundingClientRect().height, loaded: (img as HTMLImageElement).naturalWidth > 0 })));
   expect(dimensions).toEqual([{ width: 21, height: 12, loaded: true }, { width: 9, height: 7, loaded: true }, { width: 23, height: 12, loaded: true }, { width: 9, height: 7, loaded: true }]);
   await expect(page.getByRole('button', { name: '起点：圆点，首版固定样式' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '起点：圆点，首版固定样式' })).toHaveCSS('opacity', '0.35');
   await page.getByRole('button', { name: '不可撤回', exact: true }).focus();
   await expect(page.getByRole('tooltip', { name: '不可撤回', exact: true })).toBeVisible();
-  await page.getByRole('textbox', { name: '内容', exact: true }).focus();
+  const content = page.getByRole('textbox', { name: '内容', exact: true });
+  await content.focus();
+  await expect(content).toHaveCSS('outline-style', 'none');
+  await expect(content).toHaveCSS('border-color', 'rgb(31, 31, 31)');
   await page.mouse.move(350, 400);
   await page.screenshot({ path: 'test-results/panel-auto.png' });
 });
 
-test('both Flow cards share the same surface and layout foundation', async ({ page }) => {
+test('all Flow cards share the same surface and layout foundation', async ({ page }) => {
   await boot(page);
-  const styles = await page.locator('.connector-card, .flowchart-card').evaluateAll(cards => cards.map(card => {
+  const styles = await page.locator('.connector-card, .flowchart-card, .gesture-card, .notes-card').evaluateAll(cards => cards.map(card => {
     const style = getComputedStyle(card);
     return Object.fromEntries(['backgroundColor', 'border', 'borderRadius', 'padding', 'gap', 'display', 'flexDirection'].map(key => [key, style[key as keyof CSSStyleDeclaration]]));
   }));
-  expect(styles).toHaveLength(2);
+  expect(styles).toHaveLength(4);
   expect(styles[1]).toEqual(styles[0]);
-  expect(styles[0]).toMatchObject({ backgroundColor: 'rgb(250, 247, 255)', borderRadius: '20px', padding: '12px', gap: '10px' });
+  expect(styles[2]).toEqual(styles[0]);
+  expect(styles[3]).toEqual(styles[0]);
+  expect(styles[0]).toMatchObject({ backgroundColor: 'rgb(251, 251, 251)', borderRadius: '20px', padding: '16px', gap: 'normal' });
 });
 
 test('Flowchart appears below Connector and restores its buttons after native insert failure', async ({ page }) => {
   await boot(page);
   const first = await page.locator('.connector-card').boundingBox();
-  expect(await page.locator('.flowchart-card').boundingBox()).toMatchObject({ width: 338, height: 107, y: first!.y + first!.height + 10 });
+  expect(await page.locator('.flowchart-card').boundingBox()).toMatchObject({ width: 338, y: first!.y + first!.height + 10 });
+  await page.getByRole('button', { name: 'Flowchart', exact: true }).click();
   await page.getByRole('button', { name: '插入流程', exact: true }).click();
   await expect(page.getByRole('button', { name: '插入条件', exact: true })).toBeEnabled();
   await page.evaluate(() => { (window as any).deferResult = true; });
@@ -206,6 +220,7 @@ for (const control of ['插入流程', '设置 Foundation', 'Auto connect']) {
   test(`first use of ${control} opens Foundation setup without running a feature`, async ({ page }) => {
     await boot(page);
     await page.evaluate(() => (window as any).reply({ type: 'foundation', state: { status: 'missing' } }));
+    if (control === '插入流程') await page.getByRole('button', { name: 'Flowchart', exact: true }).click();
     if (control === 'Auto connect') await page.getByRole('switch').click();
     else await page.getByRole('button', { name: control, exact: true }).click();
     await expect(page.getByRole('main', { name: 'Foundation 初始化' })).toBeVisible();
@@ -277,9 +292,10 @@ for (const auto of [true, false]) {
     expect(await page.evaluate(() => (window as any).requests[0].draft)).toEqual({ number: '', content: '', color: '#905EFF' });
     const contentInput = page.getByRole('textbox', { name: '内容', exact: true });
     await contentInput.focus();
-    await expect(page.locator('.content-field.with-condition')).toHaveCSS('outline-style', 'solid');
-    await expect(page.locator('.content-field.with-condition')).toHaveCSS('outline-width', '2px');
+    await expect(page.locator('.content-field.with-condition')).toHaveCSS('outline-style', 'none');
+    await expect(page.locator('.content-field.with-condition')).toHaveCSS('border-color', 'rgb(31, 31, 31)');
     await expect(contentInput).toHaveCSS('outline-style', 'none');
+    await expect(contentInput).toHaveCSS('border-top-width', '0px');
     const field = await page.locator('.content-field').boundingBox();
     const input = await contentInput.boundingBox();
     expect(input!.width).toBeGreaterThan(30);
@@ -322,21 +338,27 @@ test('endpoint context only changes the tag and never resets current input or co
 test('Gesture renders 39 local previews in five columns and shares Flow card styling', async ({ page }) => {
   await boot(page);
   const card = page.getByRole('region', { name: 'Gesture', exact: true });
-  await expect(card.getByRole('button')).toHaveCount(39);
-  const images = await card.locator('img').evaluateAll(nodes => nodes.map(node => ({ loaded: (node as HTMLImageElement).naturalWidth > 0, width: node.getBoundingClientRect().width, height: node.getBoundingClientRect().height })));
+  await expect(card.getByRole('button', { name: 'Gesture', exact: true })).toHaveAttribute('aria-expanded', 'false');
+  await card.getByRole('button', { name: 'Gesture', exact: true }).click();
+  await expect(card.locator('.gesture-option')).toHaveCount(39);
+  const images = await card.locator('.gesture-option img').evaluateAll(nodes => nodes.map(node => ({ loaded: (node as HTMLImageElement).naturalWidth > 0, width: node.getBoundingClientRect().width, height: node.getBoundingClientRect().height })));
   expect(images).toHaveLength(39);
   expect(images.every(image => image.loaded && image.width === 40 && image.height === 40)).toBe(true);
-  const buttons = await card.getByRole('button').evaluateAll(nodes => nodes.slice(0, 6).map(node => ({ x: node.getBoundingClientRect().x, y: node.getBoundingClientRect().y, width: node.getBoundingClientRect().width, height: node.getBoundingClientRect().height })));
-  expect(buttons.map(button => button.x)).toEqual([24, 88, 152, 216, 280, 24]);
-  expect(buttons[5].y - buttons[0].y).toBe(64);
+  const buttons = await card.locator('.gesture-option').evaluateAll(nodes => nodes.slice(0, 6).map(node => ({ x: node.getBoundingClientRect().x, y: node.getBoundingClientRect().y, width: node.getBoundingClientRect().width, height: node.getBoundingClientRect().height })));
+  expect(buttons.map(button => button.x)).toEqual([28, 90, 152, 214, 276, 28]);
+  expect(buttons[5].y - buttons[0].y).toBe(62);
   expect(buttons.every(button => button.width === 56 && button.height === 56)).toBe(true);
-  await expect(card).toHaveCSS('background-color', 'rgb(250, 247, 255)');
+  await expect(card).toHaveCSS('background-color', 'rgb(251, 251, 251)');
+  await expect(card).toHaveCSS('padding', '16px');
+  await expect(card).toHaveCSS('height', '595px');
+  await expect(card.locator('.gesture-option span').first()).toHaveCSS('font-size', '7px');
   await page.screenshot({ path: 'test-results/gesture-card.png', fullPage: true });
 });
 
 test('Gesture results do not trigger auto-connect and subsequent clicks send another gesture choice', async ({ page }) => {
   await boot(page);
   await page.evaluate(() => { (window as any).gestureResultIds = ['gesture-a', 'gesture-b']; });
+  await page.getByRole('button', { name: 'Gesture', exact: true }).click();
   await page.getByRole('button', { name: '插入或替换单指单击', exact: true }).click();
   await page.getByRole('button', { name: '插入或替换双指旋转', exact: true }).click();
   await page.waitForTimeout(350);
@@ -347,10 +369,11 @@ test('Gesture results do not trigger auto-connect and subsequent clicks send ano
 test('Gesture busy state blocks concurrent actions and a matching failure releases it', async ({ page }) => {
   await boot(page);
   await page.evaluate(() => { (window as any).deferResult = true; });
+  await page.getByRole('button', { name: 'Gesture', exact: true }).click();
   await page.getByRole('button', { name: '插入或替换单指单击', exact: true }).click();
   await expect(page.locator('.gesture-card')).toHaveAttribute('aria-busy', 'true');
   await expect.poll(() => page.evaluate(() => (window as any).requests.length)).toBe(1);
-  await expect(page.getByRole('button', { name: '插入流程', exact: true })).toBeDisabled();
+  await expect(page.locator('.flowchart-card button[aria-label="插入流程"]')).toBeDisabled();
   await expect(page.getByRole('button', { name: '插入或替换双指旋转', exact: true })).toBeDisabled();
   await page.evaluate(() => {
     const w = window as any;
@@ -362,13 +385,114 @@ test('Gesture busy state blocks concurrent actions and a matching failure releas
     w.reply({ type: 'gesture-result', requestId: w.requests.at(-1).requestId, error: '批量已撤回' });
   });
   await expect(page.getByRole('button', { name: '插入或替换双指旋转', exact: true })).toBeEnabled();
-  await expect(page.getByRole('button', { name: '插入流程', exact: true })).toBeEnabled();
+  await expect(page.locator('.flowchart-card button[aria-label="插入流程"]')).toBeDisabled();
 });
 
 test('Gesture entry uses the same Foundation gate', async ({ page }) => {
   await boot(page);
   await page.evaluate(() => (window as any).reply({ type: 'foundation', state: { status: 'missing' } }));
+  await page.getByRole('button', { name: 'Gesture', exact: true }).click();
   await page.getByRole('button', { name: '插入或替换单指单击', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Copy Foundation', exact: true })).toBeVisible();
   expect(await page.evaluate(() => (window as any).requests.length)).toBe(0);
+});
+
+
+test('annotation is the first Flowchart option, uses the source preview, and results never auto-connect', async ({ page }) => {
+  await boot(page);
+  await page.getByRole('button', { name: 'Flowchart', exact: true }).click();
+  const options = page.locator('.flowchart-options button');
+  await expect(options).toHaveCount(3);
+  await expect(options.first()).toHaveAttribute('aria-label', '插入标注');
+  const image = options.first().locator('img');
+  await expect(image).toHaveCSS('width', '40px');
+  expect(await image.evaluate(node => (node as HTMLImageElement).naturalWidth)).toBe(120);
+  await options.first().click();
+  await page.getByRole('button', { name: '插入标注', exact: true }).click();
+  await page.waitForTimeout(350);
+  expect(await page.evaluate(() => (window as any).requests.map((request: any) => request.type))).toEqual(['insert-annotation', 'insert-annotation']);
+  await page.screenshot({ path: 'test-results/annotation-panel.png', fullPage: true });
+});
+
+test('annotation blocks concurrent actions and ignores stale completion; failure releases controls', async ({ page }) => {
+  await boot(page);
+  await page.getByRole('button', { name: 'Flowchart', exact: true }).click();
+  await page.evaluate(() => { (window as any).deferResult = true; });
+  await page.getByRole('button', { name: '插入标注', exact: true }).click();
+  await expect(page.locator('.flowchart-card')).toHaveAttribute('aria-busy', 'true');
+  await expect.poll(() => page.evaluate(() => (window as any).requests.length)).toBe(1);
+  await expect(page.getByRole('button', { name: '插入流程', exact: true })).toBeDisabled();
+  await expect(page.locator('input[aria-label="Auto connect"]')).toBeDisabled();
+  await page.evaluate(() => (window as any).reply({ type: 'annotation-result', requestId: 9999, error: 'stale' }));
+  await expect(page.locator('.flowchart-card')).toHaveAttribute('aria-busy', 'true');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.reply({ type: 'annotation-result', requestId: w.requests.at(-1).requestId, error: 'import failed' });
+  });
+  await expect(page.getByRole('button', { name: '插入标注', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: '插入流程', exact: true })).toBeEnabled();
+  await expect(page.locator('.flowchart-card [role="alert"]')).toHaveCount(0);
+});
+
+test('annotation uses Foundation setup before sending an insert request', async ({ page }) => {
+  await boot(page);
+  await page.getByRole('button', { name: 'Flowchart', exact: true }).click();
+  await page.evaluate(() => (window as any).reply({ type: 'foundation', state: { status: 'missing' } }));
+  await page.getByRole('button', { name: '插入标注', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Copy Foundation', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).requests.length)).toBe(0);
+});
+
+
+test('Gesture size defaults to source, persists for new insert requests and validates input', async ({ page }) => {
+  await boot(page);
+  await page.getByRole('button', { name: 'Gesture', exact: true }).click();
+  const size = page.getByRole('textbox', { name: 'Gesture 尺寸', exact: true });
+  await expect(size).toHaveValue('160');
+  const field = page.locator('.gesture-size');
+  await expect(field).toHaveCSS('width', '70px'); await expect(field).toHaveCSS('height', '28px');
+  expect(await field.locator('img').evaluate(node => (node as HTMLImageElement).naturalWidth)).toBe(12);
+  await size.fill('80');
+  await page.getByRole('button', { name: '插入或替换单指单击', exact: true }).click();
+  await selected(page, { revision: 101, kind: 'empty', ids: [], label: '空选择' });
+  await page.getByRole('button', { name: '插入或替换双指旋转', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).requests.map((m: any) => m.size))).toEqual([80, 80]);
+  await page.getByRole('button', { name: 'Gesture', exact: true }).click();
+  await page.getByRole('button', { name: 'Gesture', exact: true }).click();
+  await expect(size).toHaveValue('80');
+  for (const invalid of ['', '0', '1', 'abc']) {
+    await size.fill(invalid);
+    await expect(size).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.getByRole('button', { name: '插入或替换单指单击', exact: true })).toBeDisabled();
+  }
+  await size.fill('160');
+  await page.getByRole('button', { name: '插入或替换单指单击', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).requests.length)).toBe(3);
+  expect(await page.evaluate(() => (window as any).requests.at(-1).size)).toBeUndefined();
+  await page.screenshot({ path: 'test-results/gesture-sizing-panel.png' });
+});
+
+test('Gesture expansion anchors Flowchart bottom with breathing room and size input respects IME and busy state', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await boot(page);
+  const header = page.getByRole('button', { name: 'Gesture', exact: true });
+  await header.focus(); await header.press('Enter');
+  await expect.poll(() => page.locator('.flowchart-card').evaluate(node => node.getBoundingClientRect().bottom)).toBeCloseTo(16, 0);
+  await expect(header).toBeFocused();
+  const size = page.getByRole('textbox', { name: 'Gesture 尺寸', exact: true });
+  await expect(size).toBeInViewport();
+  await size.dispatchEvent('compositionstart'); await size.fill('80');
+  await expect(page.getByRole('button', { name: '插入或替换单指单击', exact: true })).toBeDisabled();
+  await size.dispatchEvent('compositionend');
+  await page.evaluate(() => { (window as any).deferResult = true; });
+  await page.getByRole('button', { name: '插入或替换单指单击', exact: true }).click();
+  await expect(size).toBeDisabled();
+  await expect.poll(() => page.evaluate(() => (window as any).requests.length)).toBe(1);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.reply({ type: 'gesture-result', requestId: w.requests.at(-1).requestId, error: '重试' });
+  });
+  await expect(size).toBeEnabled(); await expect(size).toHaveValue('80');
+  await page.evaluate(() => window.scrollTo({ top: window.scrollY + document.querySelector('.flowchart-card')!.getBoundingClientRect().bottom - 16, behavior: 'instant' }));
+  await page.screenshot({ path: 'test-results/gesture-sizing-anchor.png' });
 });

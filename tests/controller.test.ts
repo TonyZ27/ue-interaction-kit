@@ -314,6 +314,7 @@ test('missing Foundation blocks Flowchart and settings in the runtime too', asyn
   const f = fixture(); f.nodes.delete('foundation');
   await f.controller.start(); f.controller.receive({ type: 'ready' }); await tick();
   (f.api as any).viewport = { center: { x: 0, y: 0 } };
+  f.controller.receive({ type: 'active-card', card: 'flowchart' });
   f.controller.receive({ type: 'insert-flowchart', kind: 'process', requestId: 1 });
   f.controller.receive({ type: 'settings', requestId: 2, settings: { auto: false, colors: [] } });
   await tick();
@@ -413,9 +414,133 @@ test('batch Gesture results have a distinct selection kind and preserve target m
   } });
   await f.controller.start(); f.controller.receive({ type: 'ready' }); await tick();
   f.select([f.a, f.b]);
+  f.controller.receive({ type: 'active-card', card: 'gesture' });
   f.controller.receive({ type: 'insert-gesture', gestureId: 'gesture-44103-509', requestId: 77 }); await tick();
   assert.equal(f.state().kind, 'gesture');
   assert.deepEqual(f.api.currentPage.selection.map((node: any) => node.id), ['gesture-1', 'gesture-2']);
   assert.ok(f.messages.some(m => m.type === 'gesture-result' && m.requestId === 77 && m.nodes?.length === 2));
   assert.equal(f.clones, 0);
+});
+
+test('annotation batch receipts preserve metadata and use a distinct selection kind', async () => {
+  const f = fixture();
+  Object.assign(f.a, { absoluteTransform: [[1, 0, 0], [0, 1, 0]] });
+  Object.assign(f.b, { absoluteTransform: [[1, 0, 300], [0, 1, 0]] });
+  (f.api.currentPage as any).type = 'PAGE';
+  f.a.type = 'RECTANGLE'; f.b.type = 'RECTANGLE';
+  (f.api as any).viewport = { center: { x: 0, y: 0 } };
+  let count = 0;
+  (f.api as any).importComponentByKeyAsync = async (key: string) => ({ key, name: 'Marking', createInstance() {
+    return { id: 'mark-' + ++count, type: 'INSTANCE', name: 'Marking', width: 120, height: 120, parent: f.api.currentPage, removed: false };
+  } });
+  await f.controller.start(); f.controller.receive({ type: 'ready' }); await tick();
+  f.select([f.a, f.b]);
+  f.controller.receive({ type: 'active-card', card: 'flowchart' });
+  f.controller.receive({ type: 'insert-annotation', requestId: 81 }); await tick();
+  assert.equal(f.state().kind, 'annotation');
+  assert.deepEqual(f.api.currentPage.selection.map((node: any) => node.id), ['mark-1', 'mark-2']);
+  const result = f.messages.find(m => m.type === 'annotation-result' && m.requestId === 81);
+  assert.ok(result?.type === 'annotation-result');
+  assert.equal(result.nodes?.length, 2); assert.equal(result.nodes?.[0].width, 120);
+  assert.equal(result.nodes?.[0].parentId, 'page'); assert.equal(f.clones, 0);
+  f.select([f.a, f.b]); assert.equal(f.state().kind, 'pair');
+});
+
+test('annotation import errors send matching receipts and use one global error toast', async () => {
+  const f = fixture(); (f.api as any).viewport = { center: { x: 0, y: 0 } };
+  (f.api as any).importComponentByKeyAsync = async () => { throw new Error('标注导入失败'); };
+  await f.controller.start(); f.controller.receive({ type: 'ready' }); await tick();
+  f.select([f.a]); f.controller.receive({ type: 'active-card', card: 'flowchart' }); f.controller.receive({ type: 'insert-annotation', requestId: 82 }); await tick();
+  assert.ok(f.messages.some(m => m.type === 'annotation-result' && m.requestId === 82 && m.error === '标注导入失败'));
+  assert.equal(f.notices.filter(text => text === '标注导入失败').length, 1);
+  assert.equal(f.api.currentPage.selection[0], f.a);
+});
+
+
+test('Gesture size IPC reaches Scale and returns the scaled metadata', async () => {
+  const f = fixture();
+  (f.api.currentPage as any).type = 'PAGE'; f.a.type = 'RECTANGLE';
+  (f.api as any).viewport = { center: { x: 0, y: 0 } };
+  let factor = 0;
+  (f.api as any).importComponentByKeyAsync = async (key: string) => ({ key, name: '单指单击', createInstance() {
+    return { id: 'scaled-gesture', type: 'INSTANCE', name: '单指单击', width: 160, height: 160, parent: f.api.currentPage, removed: false,
+      rescale(scale: number) { factor = scale; this.width *= scale; this.height *= scale; }, remove() { this.removed = true; } };
+  } });
+  await f.controller.start(); f.controller.receive({ type: 'ready' }); await tick();
+  f.select([f.a]);
+  f.controller.receive({ type: 'active-card', card: 'gesture' });
+  f.controller.receive({ type: 'insert-gesture', gestureId: 'gesture-44103-509', size: 80, requestId: 91 }); await tick();
+  assert.equal(factor, .5);
+  const result = f.messages.find(m => m.type === 'gesture-result' && m.requestId === 91);
+  assert.ok(result?.type === 'gesture-result');
+  assert.equal(result.nodes?.[0].width, 80); assert.equal(result.nodes?.[0].height, 80);
+});
+
+test('switching away and back during connector font loading cancels the old session with a receipt', async () => {
+  const f = fixture(); await f.controller.start(); f.controller.receive({ type: 'ready' });
+  f.select([f.a, f.b]);
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  f.setFontLoader(() => waiting);
+  f.apply(101); await tick();
+  f.controller.receive({ type: 'active-card', card: 'notes' });
+  f.controller.receive({ type: 'active-card', card: 'connector' });
+  f.setFontLoader(async () => {});
+  release();
+  await tick();
+  assert.equal(f.clones, 0);
+  assert.ok(f.messages.some(m => m.type === 'result' && m.requestId === 101 && m.error));
+});
+
+test('inactive Connector and Notes reject writes and acknowledge matching requests', async () => {
+  const f = fixture(); await f.controller.start(); f.controller.receive({ type: 'ready' });
+  f.select([f.a, f.b]);
+  f.controller.receive({ type: 'active-card', card: null });
+  f.apply(102); await tick();
+  assert.equal(f.clones, 0);
+  assert.ok(f.messages.some(m => m.type === 'result' && m.requestId === 102 && m.error));
+  f.controller.receive({ type: 'insert-note', requestId: 103, revision: f.state().revision, draft: { type: 'Update', version: '1', content: '', href: '' } });
+  await tick();
+  assert.ok(f.messages.some(m => m.type === 'note-result' && m.requestId === 103 && m.error));
+});
+
+function noteTarget(f: ReturnType<typeof fixture>) {
+  Object.assign(f.api.currentPage, { type: 'PAGE', children: [] });
+  for (const node of [f.a, f.b]) Object.assign(node, { parent: f.api.currentPage, absoluteTransform: [[1, 0, 0], [0, 1, 0]] });
+}
+
+test('Notes controller imports one linked instance without changing the original Frame selection', async () => {
+  const f = fixture(); noteTarget(f);
+  const texts = ['title', 'content', 'Ver.', 'fill-link'].map(name => ({ name, parent: { type: 'FRAME', visible: true }, characters: '', visible: true }));
+  let created: any;
+  (f.api as any).importComponentByKeyAsync = async (key: string) => ({ key, findAllWithCriteria: () => [], createInstance() {
+    created = { type: 'INSTANCE', name: '', locked: false, removed: false, findAllWithCriteria: () => texts, findAll: () => [],
+      resize(width: number, height: number) { Object.assign(this, { width, height }); }, remove() { this.removed = true; } };
+    return created;
+  } });
+  await f.controller.start(); f.controller.receive({ type: 'ready' }); await tick();
+  f.controller.receive({ type: 'active-card', card: 'notes' }); f.select([f.a, f.b]);
+  assert.ok(f.messages.some(m => m.type === 'note-selection' && m.valid));
+  f.controller.receive({ type: 'insert-note', requestId: 110, revision: f.state().revision, draft: { type: 'New', version: '1.2', content: '', href: 'https://www.figma.com/' } });
+  await tick();
+  assert.ok(f.messages.some(m => m.type === 'note-result' && m.requestId === 110 && !m.error));
+  assert.equal(created.locked, true); assert.equal(created.width, 600); assert.equal(created.height, 300);
+  assert.equal(texts[2].characters, 'Ver.1.2');
+  assert.deepEqual(f.api.currentPage.selection, [f.a, f.b]);
+});
+
+test('switching cards during Note import cancels before instance creation and releases the request', async () => {
+  const f = fixture(); noteTarget(f);
+  let release!: (component: any) => void, creates = 0;
+  (f.api as any).importComponentByKeyAsync = () => new Promise(resolve => { release = resolve; });
+  await f.controller.start(); f.controller.receive({ type: 'ready' }); await tick();
+  f.controller.receive({ type: 'active-card', card: 'notes' }); f.select([f.a]);
+  f.controller.receive({ type: 'insert-note', requestId: 111, revision: f.state().revision, draft: { type: 'Update', version: '2', content: '', href: '' } });
+  await tick();
+  f.controller.receive({ type: 'active-card', card: 'gesture' });
+  f.controller.receive({ type: 'active-card', card: 'notes' });
+  release({ createInstance() { creates++; } }); await tick();
+  assert.equal(creates, 0);
+  assert.ok(f.messages.some(m => m.type === 'note-result' && m.requestId === 111 && m.error));
+  assert.deepEqual(f.api.currentPage.selection, [f.a]);
 });

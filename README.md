@@ -54,8 +54,16 @@ npm run test:flowchart
 
 ## Gesture
 
+四张卡片互斥使用：首次及重开仅展开 Connector。展开另一张卡片会自动折叠并停用其他卡片，也可以全部收起。切换保留表单草稿和 Auto connect 设置；仅 Connector 展开时执行自动连接，旧卡片未完成的异步写入会取消。Gesture 内边距 16px，每行五个选项，间距 6px。
+
+按钮禁用态统一为 35% opacity。Handoff Notes 位于 Gesture 之后，默认收起。选择 Frames 并填写版本后，可生成一个包围全部 Frames 的锁定远程 Note；支持五种 Type、可选说明及有效 http(s) 链接。尺寸按组合宽度选择 Small/Medium/Large，总宽高分别外扩 200/400/800px。普通插件重开检查已由用户确认通过，主面板端到端仍需单独验收；实验记录见 [Handoff Notes 实验](experiments/handoff-notes/README.md)。
+
 Flowchart 下方新增 Gesture 卡片，按 Library 顺序提供 39 种手势。预览 SVG 本地打包，画布插入使用已发布组件 key 并保留远程实例关联。首次尺寸跟随组件默认尺寸，当前为 160×160。
 
 无选中时放在视口中心；普通目标旁的手势中心对齐其右下角，放入最外层 Frame，无 Frame 时才放 Page。Auto layout 中使用 absolute；不修改 Clip content。选中已有手势时原位替换，保留身份、尺寸、变换及父级；多选和混选分别执行新增/替换，失败整批撤回。完成后选中结果并避免触发 Connector 自动连线。
 
 组件目录与资源采集记录见 [Gesture 记录](experiments/gesture/README.md)。自动化与构建已通过；39 个选项的普通插件导入、原生 swap/undo、跨 Frame 放置及保存重开按 [验收清单](docs/manual-verification.md) 手动验证，不能仅凭 Library 搜索或浏览器结果视为通过。
+
+Flowchart 首位为“标注”：新增关联 Library 的 120×120 实例，按 Gesture 的容器规则放置，标注右下角 `(120,120)` 对齐目标左上角 `(0,0)`，始终新增、不替换。普通插件远程实例证据见 [标注实验](experiments/annotation/README.md)；主插件端到端操作仍按验收清单手测。
+
+Gesture 展开时将 Flowchart 底部定位到面板顶部 16px，保留呼吸空间。Header 下尺寸输入默认为 160，仅影响后续新增手势，使用原生 Scale 等比缩放；替换已有手势仍保留原尺寸。尺寸在当前插件会话内保留。

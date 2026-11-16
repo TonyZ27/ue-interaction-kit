@@ -39,12 +39,13 @@ function localPoint(parent: FrameNode | PageNode, x: number, y: number) {
   return { x: (d * (x - e) - c * (y - f)) / determinant, y: (-b * (x - e) + a * (y - f)) / determinant };
 }
 
-export async function insertGestures(api: PluginAPI, id: string, snapshot: ReturnType<typeof captureGestureTarget>, foundation: Foundation) {
+export async function insertGestures(api: PluginAPI, id: string, snapshot: ReturnType<typeof captureGestureTarget>, foundation: Foundation, size?: number, assertActive: () => void = () => {}) {
   const item = gestures.find(candidate => candidate.id === id);
   if (!item) throw new Error('未知 Gesture 选项，请重新打开插件。');
+  if (size !== undefined && (!Number.isFinite(size) || size < item.width * .01)) throw new Error(`Gesture 尺寸必须至少为 ${item.width * .01}px。`);
   const { page, nodes, center } = snapshot;
   const current = () => api.currentPage.id === page.id && selectionKey(page) === snapshot.selection && nodes.every(node => !node.removed);
-  const assertCurrent = () => { if (!current()) throw new Error('页面或选择已变化，未修改 Gesture，请重试。'); };
+  const assertCurrent = () => { assertActive(); if (!current()) throw new Error('页面或选择已变化，未修改 Gesture，请重试。'); };
   assertCurrent();
   const mains = await Promise.all(nodes.map(node => node.type === 'INSTANCE' ? node.getMainComponentAsync() : null));
   assertCurrent();
@@ -92,6 +93,7 @@ export async function insertGestures(api: PluginAPI, id: string, snapshot: Retur
         spare = undefined;
         plan.parent.appendChild(node);
         if (plan.parent.type === 'FRAME' && plan.parent.layoutMode !== 'NONE') node.layoutPositioning = 'ABSOLUTE';
+        if (size !== undefined && size !== node.width) node.rescale(size / node.width);
         node.x = plan.point.x - node.width / 2;
         node.y = plan.point.y - node.height / 2;
         results.push(node);

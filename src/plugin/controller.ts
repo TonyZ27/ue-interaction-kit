@@ -1,9 +1,11 @@
+import { captureNoteTarget, insertNote } from './notes';
+import { captureAnnotationTarget, insertAnnotations } from './annotation';
 import { captureGestureTarget, insertGestures } from './gesture';
 import { showToast } from './toast';
-import { emptyDraft, type Draft, type FromPlugin, type SelectionState, type Settings, type ToPlugin, validDraft, validSettings } from '../shared';
+import { emptyDraft, type Draft, type FromPlugin, type SelectionState, type Settings, type ToPlugin, type ToolCard, validDraft, validSettings } from '../shared';
 import { isConditionNode, isConnectableType, labelText, magnets, readLabel, selectionState } from './logic';
 import { captureFlowchartTarget, insertFlowchart } from './flowchart';
-import { archiveFoundation, findFoundation, FoundationError, type Foundation } from './foundation';
+import { archiveFoundation, findFoundation, validateFoundation, FoundationError, type Foundation } from './foundation';
 
 const font = { family: 'Noto Sans SC', style: 'Medium' };
 const defaultFonts: FontName[] = [{ family: 'Inter', style: 'Medium' }, { family: 'Inter', style: 'Regular' }, font];
@@ -24,8 +26,11 @@ function readDraft(node: ConnectorNode): Draft {
 }
 
 export class ConnectorController {
+  private activeCard: ToolCard | null = 'connector';
+  private cardEpoch = 0;
   private state: SelectionState = selectionState([], undefined, 0);
   private gestureSelection = '';
+  private annotationSelection = '';
   private signature = '';
   private settings: Settings = { auto: true, colors: [] };
   private operations = Promise.resolve();
@@ -45,7 +50,7 @@ export class ConnectorController {
     await this.api.loadAllPagesAsync();
     this.api.on('selectionchange', () => this.selection());
     this.api.on('currentpagechange', () => { this.signature = ''; this.selection(); this.scheduleFoundationCheck(); });
-    this.api.on('documentchange', () => this.scheduleFoundationCheck());
+    this.api.on('documentchange', () => { this.noteSelection(); this.scheduleFoundationCheck(); });
     this.api.ui.onmessage = (message: ToPlugin) => this.receive(message);
   }
 
@@ -78,6 +83,10 @@ export class ConnectorController {
       revision: state.revision, ids: nodes.map(node => node.id), kind: 'gesture', label: '已选中 Gesture，点击其他手势可替换',
     };
     else this.gestureSelection = '';
+    if (signature === this.annotationSelection) state = {
+      revision: state.revision, ids: nodes.map(node => node.id), kind: 'annotation', label: '已选中标注，点击标注可继续新增',
+    };
+    else this.annotationSelection = '';
     this.state = state;
     if (this.state.kind === 'connector') {
       const targetId = this.state.connectorIds?.[0] ?? this.state.ids[0];
@@ -98,6 +107,7 @@ export class ConnectorController {
       }
     }
     this.send({ type: 'selection', selection: this.state });
+    this.noteSelection();
   }
 
   private async connectorCondition(node: ConnectorNode, target: SelectionState) {
@@ -113,9 +123,35 @@ export class ConnectorController {
     } catch { /* A deleted endpoint cannot provide a condition context. */ }
   }
 
+  private noteSelection() {
+    try { captureNoteTarget(this.api); this.send({ type: 'note-selection', revision: this.state.revision, valid: true, reason: '' }); }
+    catch (error) { this.send({ type: 'note-selection', revision: this.state.revision, valid: false, reason: error instanceof Error ? error.message : String(error) }); }
+  }
+
+  private cardGuard(card: ToolCard) {
+    const epoch = this.cardEpoch;
+    return () => { if (this.activeCard !== card || epoch !== this.cardEpoch) throw new Error('当前卡片已切换，操作已取消。'); };
+  }
+
   receive(message: ToPlugin) {
     if (!message || typeof message !== 'object') return;
-    if (message.type === 'toast' && typeof message.message === 'string' && message.message.trim()) {
+    if (message.type === 'active-card' && (message.card === null || ['connector', 'flowchart', 'gesture', 'notes'].includes(message.card))) {
+      if (this.activeCard !== message.card) { this.activeCard = message.card; this.cardEpoch++; }
+    } else if (message.type === 'insert-note') {
+      const guard = this.cardGuard('notes');
+      let target: ReturnType<typeof captureNoteTarget> | undefined;
+      try { target = captureNoteTarget(this.api); } catch {}
+      this.operations = this.operations.then(async () => {
+        try {
+          guard();
+          if (!target || message.revision !== this.state.revision) throw new Error('请选择有效 Frames 后重试。');
+          const foundation = await this.requireFoundation();
+          await insertNote(this.api, target, message.draft, () => { guard(); validateFoundation(foundation.root); if (message.revision !== this.state.revision || foundation.root.removed) throw new Error('目标或 Foundation 已变化，请重试。'); });
+          this.send({ type: 'note-result', requestId: message.requestId, revision: message.revision });
+          showToast(this.api, '已添加 Handoff Note');
+        } catch (error) { this.send({ type: 'note-result', requestId: message.requestId, revision: message.revision, error: error instanceof Error ? error.message : String(error) }); }
+      });
+    } else if (message.type === 'toast' && typeof message.message === 'string' && message.message.trim()) {
       showToast(this.api, message.message, message.error === true);
     } else if (message.type === 'ready') {
       this.send({ type: 'init', settings: this.settings });
@@ -125,9 +161,11 @@ export class ConnectorController {
       this.watchingFoundation = true;
       this.operations = this.operations.then(() => this.refreshFoundation(true));
     } else if (message.type === 'settings' && validSettings(message.settings)) {
+      const guard = this.cardGuard('connector');
       this.settingsWrites = this.settingsWrites.then(async () => {
         try {
           await this.requireFoundation();
+          guard();
           await this.api.clientStorage.setAsync(settingsKey, message.settings);
           this.settings = message.settings;
           this.send({ type: 'settings-result', requestId: message.requestId, settings: this.settings });
@@ -135,12 +173,34 @@ export class ConnectorController {
           this.send({ type: 'settings-result', requestId: message.requestId, settings: this.settings, error: '个人设置保存失败，请重试。' });
         }
       });
+    } else if (message.type === 'insert-annotation') {
+      const guard = this.cardGuard('flowchart');
+      const target = captureAnnotationTarget(this.api);
+      this.operations = this.operations.then(async () => {
+        try {
+          guard();
+          const foundation = await this.requireFoundation();
+          const nodes = await insertAnnotations(this.api, target, foundation, guard);
+          this.annotationSelection = target.page.id + ':' + nodes.map(node => node.id).sort().join(',');
+          this.api.currentPage.selection = nodes;
+          this.selection(true);
+          this.send({ type: 'annotation-result', requestId: message.requestId, nodes: nodes.map(node => ({
+            id: node.id, name: node.name, parentId: node.parent!.id, width: node.width, height: node.height,
+          })) });
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error);
+          if (!(error instanceof FoundationError)) showToast(this.api, reason, true);
+          this.send({ type: 'annotation-result', requestId: message.requestId, error: reason });
+        }
+      });
     } else if (message.type === 'insert-gesture') {
+      const guard = this.cardGuard('gesture');
       const target = captureGestureTarget(this.api);
       this.operations = this.operations.then(async () => {
         try {
+          guard();
           const foundation = await this.requireFoundation();
-          const nodes = await insertGestures(this.api, message.gestureId, target, foundation);
+          const nodes = await insertGestures(this.api, message.gestureId, target, foundation, message.size, guard);
           this.gestureSelection = target.page.id + ':' + nodes.map(node => node.id).sort().join(',');
           this.api.currentPage.selection = nodes;
           this.selection(true);
@@ -154,11 +214,13 @@ export class ConnectorController {
         }
       });
     } else if (message.type === 'insert-flowchart' && (message.kind === 'process' || message.kind === 'condition')) {
+      const guard = this.cardGuard('flowchart');
       const target = captureFlowchartTarget(this.api);
       this.operations = this.operations.then(async () => {
         try {
+          guard();
           await this.requireFoundation();
-          const node = await insertFlowchart(this.api, message.kind, target);
+          const node = await insertFlowchart(this.api, message.kind, target, guard);
           this.selection();
           this.send({ type: 'flowchart-result', requestId: message.requestId, node });
         } catch (error) {
@@ -166,8 +228,9 @@ export class ConnectorController {
         }
       });
     } else if (message.type === 'apply' && validDraft(message.draft)) {
+      const guard = this.cardGuard('connector');
       const target = { ...this.state, ids: [...this.state.ids] };
-      this.operations = this.operations.then(() => this.apply(message, target));
+      this.operations = this.operations.then(() => this.apply(message, target, guard));
     }
   }
 
@@ -292,15 +355,16 @@ export class ConnectorController {
     } catch (error) { this.foundationFailure(error, false); }
   }
 
-  private async apply(message: Extract<ToPlugin, { type: 'apply' }>, target: SelectionState) {
+  private async apply(message: Extract<ToPlugin, { type: 'apply' }>, target: SelectionState, guard: () => void) {
+    const current = () => { guard(); return this.current(target); };
     let wrapper: FrameNode | undefined;
     let created: ConnectorNode | undefined;
     const result: Extract<FromPlugin, { type: 'result' }> = { type: 'result', requestId: message.requestId, revision: target.revision };
     try {
-      if (message.revision !== target.revision || !this.current(target)) return;
+      if (message.revision !== target.revision || !current()) return;
       if (!['pair', 'connector'].includes(target.kind)) return;
       const foundation = await this.requireFoundation();
-      if (!this.current(target)) return;
+      if (!current()) return;
       if (this.api.currentPage.selection.some(n => {
         let ancestor: BaseNode | null = n;
         while (ancestor) { if (ancestor.id === foundation.root.id) return true; ancestor = ancestor.parent; }
@@ -315,7 +379,7 @@ export class ConnectorController {
         if (nodes.length === 0) throw new Error('连线已被删除，请重新选择。');
         await Promise.all(nodes.map(n => this.loadFonts(n)));
         await this.requireFoundation();
-        if (!this.current(target) || nodes.some(n => n.removed)) return;
+        if (!current() || nodes.some(n => n.removed)) return;
         for (const node of nodes) {
           this.write(node, message.draft);
         }
@@ -331,7 +395,7 @@ export class ConnectorController {
       const existing = this.api.currentPage.findAllWithCriteria({ types: ['CONNECTOR'] }).find(node =>
         'endpointNodeId' in node.connectorStart && node.connectorStart.endpointNodeId === start.id &&
         'endpointNodeId' in node.connectorEnd && node.connectorEnd.endpointNodeId === end.id);
-      if (!this.current(target)) return;
+      if (!current()) return;
       if (existing) {
         this.api.currentPage.selection = [existing];
         this.selection();
@@ -340,7 +404,7 @@ export class ConnectorController {
       const source = foundation.connector;
       await this.loadFonts(source);
       await this.requireFoundation();
-      if (!this.current(target) || start.removed || end.removed) return;
+      if (!current() || start.removed || end.removed) return;
       wrapper = (source.parent as FrameNode).clone();
       wrapper.locked = false;
       this.api.currentPage.appendChild(wrapper);
