@@ -304,8 +304,15 @@ for (const auto of [true, false]) {
   });
 }
 
-test('condition pair disables non-purple colors; ordinary pairs restore all colors and default', async ({ page }) => {
+test('condition pair or single condition node disables non-purple colors; ordinary selection restores all colors and default', async ({ page }) => {
   await boot(page, false);
+  await selected(page, { revision: 1, kind: 'one', ids: ['condition'], label: '起点：条件 · Shift 选择终点', condition: true });
+  await expect(page.locator('.condition-tag')).toBeVisible();
+  await expect(page.getByRole('button', { name: '条件', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: '条件', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  for (const name of ['Default', '不可撤回', '警告', '添加自定义颜色 1']) {
+    await expect(page.getByRole('button', { name, exact: true })).toBeDisabled();
+  }
   await selected(page, { revision: 2, kind: 'pair', ids: ['a', 'condition'], label: '条件', condition: true });
   await expect(page.locator('.condition-tag')).toBeVisible();
   await expect(page.getByRole('button', { name: '条件', exact: true })).toBeEnabled();
@@ -495,4 +502,53 @@ test('Gesture expansion anchors Flowchart bottom with breathing room and size in
   await expect(size).toBeEnabled(); await expect(size).toHaveValue('80');
   await page.evaluate(() => window.scrollTo({ top: window.scrollY + document.querySelector('.flowchart-card')!.getBoundingClientRect().bottom - 16, behavior: 'instant' }));
   await page.screenshot({ path: 'test-results/gesture-sizing-anchor.png' });
+});
+
+test('number association follows focus and canvas selection without a separate text entry', async ({ page }) => {
+  await boot(page, false);
+  const number = page.getByRole('textbox', { name: '编号', exact: true });
+  const content = page.getByRole('textbox', { name: '内容', exact: true });
+  const link = page.getByRole('button', { name: '关联编号', exact: true });
+  const row = page.locator('.annotation-link-row');
+  const draft = { number: '02', content: '正文', color: '#3354FF' };
+  const line = { kind: 'connector', ids: ['line'], connectorIds: ['line'], label: 'Connector', draft };
+  await selected(page, { ...line, revision: 2 });
+  await expect(page.getByRole('button', { name: '关联标注', exact: true })).toHaveCount(0);
+  await expect(row).toHaveCount(0);
+  await number.focus();
+  await expect(link).toBeDisabled();
+  await link.focus();
+  await expect(row).toBeVisible();
+  const color = page.getByRole('button', { name: '不可撤回', exact: true });
+  await color.click();
+  await expect(row).toHaveCount(0);
+  await expect(color).toHaveAttribute('aria-pressed', 'true');
+
+  await selected(page, { kind: 'annotation', revision: 3, ids: ['line', 'mark'], label: '', association: { status: 'ready', label: '关联后使用标注编号 03' } });
+  await expect(link).toBeEnabled();
+  await page.evaluate(() => {
+    const w = window as any;
+    window.addEventListener('message', event => {
+      const message = event.data?.pluginMessage;
+      if (message?.type === 'annotation-link') w.requests.push(message);
+    });
+  });
+  await link.click();
+  await expect.poll(() => page.evaluate(() => (window as any).requests[0])).toMatchObject({ type: 'annotation-link', action: 'link', revision: 3 });
+  await selected(page, { ...line, revision: 4, draft: { ...draft, number: '03' }, association: { status: 'linked', label: '已关联' } });
+  await page.evaluate(() => {
+    const w = window as any;
+    w.reply({ type: 'annotation-link-result', requestId: w.requests[0].requestId, revision: 3 });
+  });
+  await expect(number).toHaveAttribute('readonly', '');
+  await content.fill('未提交的正文');
+  await expect(row).toBeVisible();
+  await expect(row).toHaveCSS('min-height', '44px');
+  await expect(page.getByRole('button', { name: '定位标注' })).toHaveCSS('height', '24px');
+  await page.evaluate(() => (window as any).reply({ type: 'annotation-link-context', revision: 4, association: { status: 'linked', label: '已关联' }, number: '05' }));
+  await expect(number).toHaveValue('05');
+  await expect(content).toHaveValue('未提交的正文');
+  await page.mouse.move(350, 400);
+  await page.screenshot({ path: 'test-results/annotation-link-panel.png' });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
 });

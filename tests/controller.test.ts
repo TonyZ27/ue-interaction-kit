@@ -19,7 +19,8 @@ function fixture(reparentOnBind = true) {
   const loadedFonts: FontName[] = [];
   const notices: string[] = [];
   const page = {
-    id: 'page', selection: [] as any[], appendChild(node: any) { node.parent = page; },
+    id: 'page', type: 'PAGE', selection: [] as any[], appendChild(node: any) { node.parent = page; },
+    on(name: string, callback: () => void) { handlers[name] = callback; },
     findAllWithCriteria({ types }: { types: string[] }) { return types.includes('CONNECTOR') ? connectors.filter(n => !n.removed) : []; },
   };
   function connector(id: string, start: string, end: string, initialFont = { family: 'Noto Sans SC', style: 'Regular' }) {
@@ -112,6 +113,7 @@ function fixture(reparentOnBind = true) {
     root: { children: [page, resource], getPluginData: (key: string) => documentData.get(key) ?? '', setPluginData: (key: string, value: string) => documentData.set(key, value) },
     notify: (message: string) => notices.push(message),
     currentPage: page,
+    viewport: { scrollAndZoomIntoView: () => {} },
     ui: { postMessage: (m: FromPlugin) => messages.push(m), onmessage: undefined },
     loadAllPagesAsync: async () => { pagesLoaded = true; },
     on: (name: string, cb: () => void) => {
@@ -519,7 +521,7 @@ test('Notes controller imports one linked instance without changing the original
     return created;
   } });
   await f.controller.start(); f.controller.receive({ type: 'ready' }); await tick();
-  f.controller.receive({ type: 'active-card', card: 'notes' }); f.select([f.a, f.b]);
+  f.controller.receive({ type: 'active-card', card: 'notes' }); f.select([f.a, f.b]); await tick();
   assert.ok(f.messages.some(m => m.type === 'note-selection' && m.valid));
   f.controller.receive({ type: 'insert-note', requestId: 110, revision: f.state().revision, draft: { type: 'New', version: '1.2', content: '', href: 'https://www.figma.com/' } });
   await tick();
@@ -543,4 +545,125 @@ test('switching cards during Note import cancels before instance creation and re
   assert.equal(creates, 0);
   assert.ok(f.messages.some(m => m.type === 'note-result' && m.requestId === 111 && m.error));
   assert.deepEqual(f.api.currentPage.selection, [f.a]);
+});
+
+test('Notes controller reads selected Note and updates it in place while preserving lock', async () => {
+  const f = fixture(); noteTarget(f);
+  const linkFrame = { type: 'FRAME', visible: false };
+  const texts = [
+    { type: 'TEXT', name: 'title', characters: 'Update', visible: true, getStyledTextSegments: () => [] },
+    { type: 'TEXT', name: 'content', characters: '旧说明', visible: true, getStyledTextSegments: () => [] },
+    { type: 'TEXT', name: 'Ver.', characters: 'Ver.1.0', visible: true, getStyledTextSegments: () => [] },
+    { type: 'TEXT', name: 'fill-link', characters: '', visible: true, parent: linkFrame, hyperlink: null, getStyledTextSegments: () => [] },
+  ];
+  const note: any = {
+    type: 'INSTANCE', id: 'note-1', name: 'Handoff Note · Update · Ver.1.0', locked: true, removed: false,
+    parent: f.api.currentPage, fills: [], strokes: [],
+    getMainComponentAsync: async () => ({ key: 'af41e7da4c3bc435abc57e846f791362313a7b85' }),
+    findAllWithCriteria: () => texts, findAll: () => [],
+  };
+  await f.controller.start(); f.controller.receive({ type: 'ready' }); await tick();
+  f.controller.receive({ type: 'active-card', card: 'notes' }); f.select([note]); await tick();
+  assert.ok(f.messages.some(m => m.type === 'note-selection' && m.valid && m.mode === 'update' && m.draft?.version === '1.0'));
+  f.controller.receive({ type: 'update-note', requestId: 112, revision: f.state().revision, draft: { type: 'New', version: '2.0', content: '新说明', href: 'https://www.figma.com/' } });
+  await tick();
+  assert.ok(f.messages.some(m => m.type === 'note-result' && m.requestId === 112 && !m.error));
+  assert.equal(note.locked, true);
+  assert.equal(texts[0].characters, 'NEW');
+  assert.equal(texts[1].characters, '新说明');
+  assert.equal(texts[2].characters, 'Ver.2.0');
+  assert.equal(linkFrame.visible, true);
+  assert.ok(f.notices.includes('已更新 Handoff Note'));
+});
+
+test('links a native line to a Kit annotation, syncs only its number, and retains it on unlink', async () => {
+  const f = fixture();
+  await f.controller.start();
+  f.controller.receive({ type: 'ready' });
+  await tick();
+  const line = f.connector('line', 'a', 'b');
+  const other = f.connector('other', 'b', 'a');
+  for (const item of [line, other]) item.parent = f.api.currentPage;
+  line.text.characters = '正文 · 保留';
+  const strokes = line.strokes;
+  const mark = {
+    id: 'mark', type: 'INSTANCE', name: 'Marking', parent: f.api.currentPage,
+    componentProperties: { '##44376:3': { type: 'TEXT', value: '3' } },
+    getMainComponentAsync: async () => ({ key: '16d1288239717179825058c8078a749f9a2bf2ee' }),
+  };
+  f.nodes.set(mark.id, mark);
+  const change = f.handlers.nodechange as unknown as (e: object) => void;
+  const propertiesChanged = () => change({ nodeChanges: [{ type: 'PROPERTY_CHANGE', properties: ['componentProperties'] }] });
+  const settle = async () => { await new Promise(resolve => setTimeout(resolve, 110)); };
+  const send = (action: 'link' | 'locate' | 'unlink', requestId: number) =>
+    f.controller.receive({ type: 'annotation-link', action, revision: f.state().revision, requestId });
+  const child = { id: 'mark-text', type: 'TEXT', parent: mark };
+  f.select([line, child]);
+  assert.equal(f.state().kind, 'annotation');
+  assert.equal(f.state().association?.status, 'ready');
+  send('link', 1);
+  await tick();
+  assert.deepEqual(f.api.currentPage.selection, [line]);
+  assert.equal(line.text.characters, '3 · 正文 · 保留');
+  assert.equal(f.state().association?.status, 'linked');
+  f.select([other, mark]);
+  assert.match(f.state().association?.label ?? '', /已关联另一条/);
+  send('link', 2);
+  await tick();
+  assert.equal(other.text.characters, '');
+  assert.ok(f.messages.some(m => m.type === 'annotation-link-result' && m.requestId === 2 && m.error));
+  f.select([line]);
+  f.controller.receive({ type: 'active-card', card: 'gesture' });
+  mark.componentProperties['##44376:3'].value = '4';
+  propertiesChanged();
+  await settle();
+  assert.equal(line.text.characters, '3 · 正文 · 保留');
+  f.controller.receive({ type: 'active-card', card: 'connector' });
+  await settle();
+  assert.equal(line.text.characters, '4 · 正文 · 保留');
+  assert.equal(line.strokes, strokes);
+  assert.deepEqual([line.connectorStart.endpointNodeId, line.connectorEnd.endpointNodeId], ['a', 'b']);
+  assert.ok(f.messages.some(m => m.type === 'annotation-link-context' && m.number === '4'));
+  mark.componentProperties['##44376:3'].value = '5';
+  propertiesChanged();
+  await settle();
+  assert.equal(line.text.characters, '5 · 正文 · 保留');
+  send('locate', 3);
+  await tick();
+  assert.deepEqual(f.api.currentPage.selection, [mark]);
+  f.select([line]);
+  f.nodes.delete(mark.id);
+  change({ nodeChanges: [{ type: 'DELETE' }] });
+  await settle();
+  assert.ok(f.messages.some(m => m.type === 'annotation-link-context' && m.association?.status === 'missing'));
+  send('unlink', 4);
+  await tick();
+  assert.equal(line.text.characters, '5 · 正文 · 保留');
+  assert.ok(f.messages.some(m => m.type === 'annotation-link-context' && !m.association));
+  f.select([f.a]);
+  f.select([line]);
+  assert.equal(f.state().association, undefined);
+  assert.equal(f.state().draft?.number, '5');
+});
+
+test('linking a number to an empty Connector restores the label background in the existing line color', async () => {
+  const f = fixture();
+  await f.controller.start();
+  f.controller.receive({ type: 'ready' });
+  await tick();
+  const line = f.connector('blank-line', 'a', 'b');
+  line.parent = f.api.currentPage;
+  const color = { r: 222 / 255, g: 60 / 255, b: 16 / 255 };
+  line.strokes = [{ type: 'SOLID', color }];
+  const mark = {
+    id: 'mark', type: 'INSTANCE', name: 'Marking', parent: f.api.currentPage,
+    componentProperties: { '##44376:3': { type: 'TEXT', value: '3' } },
+    getMainComponentAsync: async () => ({ key: '16d1288239717179825058c8078a749f9a2bf2ee' }),
+  };
+  f.select([line, mark]);
+  assert.deepEqual(line.textBackground.fills, []);
+  f.controller.receive({ type: 'annotation-link', action: 'link', revision: f.state().revision, requestId: 1 });
+  await tick();
+  assert.equal(line.text.characters, '3');
+  assert.deepEqual(line.textBackground.fills, [{ type: 'SOLID', color }]);
 });

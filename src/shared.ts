@@ -16,6 +16,8 @@ export const presets: CustomColor[] = [
   { color: conditionColor, description: '条件' },
 ];
 export const emptyDraft: Draft = { number: '', content: '', color: presets[0].color };
+export type AnnotationAssociation = { status: 'waiting' | 'ready' | 'linked' | 'missing'; label: string };
+export type AnnotationAction = 'link' | 'locate' | 'unlink';
 export type SelectionState = {
   revision: number;
   kind: 'empty' | 'one' | 'pair' | 'connector' | 'gesture' | 'annotation' | 'invalid';
@@ -24,11 +26,15 @@ export type SelectionState = {
   condition?: boolean;
   label: string;
   draft?: Draft;
+  association?: AnnotationAssociation;
+  numberReadOnly?: boolean;
 };
 export type ToolCard = 'connector' | 'flowchart' | 'gesture' | 'notes';
 export type ToPlugin =
+  | { type: 'annotation-link'; action: AnnotationAction; revision: number; requestId: number }
   | { type: 'active-card'; card: ToolCard | null }
   | { type: 'insert-note'; requestId: number; revision: number; draft: NoteDraft }
+  | { type: 'update-note'; requestId: number; revision: number; draft: NoteDraft }
   | { type: 'ready' }
   | { type: 'toast'; message: string; error?: boolean }
   | { type: 'foundation-watch' | 'foundation-check' }
@@ -38,7 +44,9 @@ export type ToPlugin =
   | { type: 'settings'; settings: Settings; requestId: number }
   | { type: 'apply'; revision: number; draft: Draft; requestId: number; automatic: boolean };
 export type FromPlugin =
-  | { type: 'note-selection'; revision: number; valid: boolean; reason: string }
+  | { type: 'annotation-link-result'; requestId: number; revision: number; error?: string }
+  | { type: 'annotation-link-context'; revision: number; association?: AnnotationAssociation; number?: string }
+  | { type: 'note-selection'; revision: number; valid: boolean; reason: string; mode?: 'add' | 'update'; draft?: NoteDraft }
   | { type: 'note-result'; requestId: number; revision: number; error?: string }
   | { type: 'annotation-result'; requestId: number; nodes?: { id: string; name: string; parentId: string; width: number; height: number }[]; error?: string }
   | { type: 'gesture-result'; requestId: number; nodes?: { id: string; name: string; parentId: string; width: number; height: number }[]; error?: string }

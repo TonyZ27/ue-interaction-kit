@@ -3,7 +3,7 @@ import type { NoteDraft } from '../notes';
 import type { ToolCard } from '../shared';
 import { Card } from './Card';
 import { useEffect, useRef, useState } from 'react';
-import { conditionColor, emptyDraft, presets, type CustomColor, type Draft, type FlowchartOption, type FoundationState, type FromPlugin, type SelectionState, type Settings } from '../shared';
+import { conditionColor, emptyDraft, presets, type AnnotationAction, type CustomColor, type Draft, type FlowchartOption, type FoundationState, type FromPlugin, type SelectionState, type Settings } from '../shared';
 import { postToPlugin as post } from './ipc';
 import { toast } from './toast';
 import { GestureCard } from './GestureCard';
@@ -74,15 +74,21 @@ export function App() {
   const active = useRef<ToolCard | null>('connector');
   const cardEpoch = useRef(0);
   const requestEpoch = useRef({ connector: 0, flowchart: 0, notes: 0 });
-  const [noteTarget, setNoteTarget] = useState({ valid: false, reason: 'Select frames to add notes' });
+  const [noteTarget, setNoteTarget] = useState<{ valid: boolean; reason: string; mode: 'add' | 'update'; draft?: NoteDraft; revision: number }>({ valid: false, reason: 'Select layers to add notes', mode: 'add', revision: 0 });
   const [notePending, setNotePending] = useState(false);
-  const [noteError, setNoteError] = useState('');
   const noteRequest = useRef<number | null>(null);
   const [settings, setSettings] = useState<Settings>({ auto: true, colors: [] });
   const [initialized, setInitialized] = useState(false);
   const [foundation, setFoundation] = useState<FoundationState>({ status: 'checking' });
   const [setup, setSetup] = useState(false);
   const [selection, setSelection] = useState(initialSelection);
+  const [numberFocusRevision, setNumberFocusRevision] = useState<number>();
+  const numberInput = useRef<HTMLInputElement>(null);
+  const associationRow = useRef<HTMLDivElement>(null);
+  const pointerDown = useRef(false);
+  const pendingNumberBlur = useRef(false);
+  const associationRequest = useRef<{ id: number; epoch: number } | null>(null);
+  const [associationPending, setAssociationPending] = useState(false);
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [pending, setPending] = useState(false);
   const [gesturePending, setGesturePending] = useState(false);
@@ -105,10 +111,12 @@ export function App() {
       // Figma can deliver a null/different event.source; validate the envelope.
       const message = event.data?.pluginMessage as FromPlugin | undefined;
       if (!message || typeof message !== 'object') return;
-      if (message.type === 'note-selection' && message.revision >= revision.current) setNoteTarget({ valid: message.valid, reason: message.reason });
+      if (message.type === 'note-selection' && message.revision >= revision.current) {
+        setNoteTarget({ valid: message.valid, reason: message.reason, mode: message.mode ?? 'add', draft: message.draft, revision: message.revision });
+      }
       if (message.type === 'note-result' && message.requestId === noteRequest.current) {
         noteRequest.current = null; setNotePending(false);
-        if (requestEpoch.current.notes === cardEpoch.current && active.current === 'notes' && message.revision === revision.current) setNoteError(message.error ?? '');
+        if (requestEpoch.current.notes === cardEpoch.current && active.current === 'notes' && message.revision === revision.current && message.error) toast(message.error, true);
       }
       if (message.type === 'foundation') {
         setFoundation(message.state);
@@ -126,7 +134,7 @@ export function App() {
         setSelection(next);
         if (active.current === 'connector') { connectorRevision.current = next.revision; setDraft(value => {
           const nextDraft = preserve ? value : next.draft ?? emptyDraft;
-          if (next.kind !== 'pair') return nextDraft;
+          if (next.kind !== 'one' && next.kind !== 'pair') return nextDraft;
           return { ...nextDraft, color: next.condition ? conditionColor : nextDraft.color === conditionColor ? emptyDraft.color : nextDraft.color };
         });
         }
@@ -136,6 +144,19 @@ export function App() {
       if (message.type === 'condition-context' && message.revision === currentSelection.current.revision) {
         currentSelection.current = { ...currentSelection.current, condition: message.condition };
         setSelection(value => ({ ...value, condition: message.condition }));
+      }
+      if (message.type === 'annotation-link-context' && message.revision === revision.current) {
+        const next = currentSelection.current;
+        const number = message.number;
+        const updated = { ...next, association: message.association, draft: next.draft && number !== undefined ? { ...next.draft, number } : next.draft };
+        currentSelection.current = updated;
+        setSelection(updated);
+        if (number !== undefined && active.current === 'connector') setDraft(value => ({ ...value, number }));
+      }
+      if (message.type === 'annotation-link-result' && message.requestId === associationRequest.current?.id) {
+        if (associationRequest.current.epoch === cardEpoch.current && active.current === 'connector' && message.revision === revision.current && message.error) toast(message.error, true);
+        associationRequest.current = null;
+        setAssociationPending(false);
       }
       if (message.type === 'result') {
         if (message.requestId === pendingRequest.current) {
@@ -173,24 +194,62 @@ export function App() {
     return () => window.removeEventListener('message', handle);
   }, []);
 
+  function inNumberRegion(node: EventTarget | null) {
+    return node instanceof Node && (node === numberInput.current || associationRow.current?.contains(node));
+  }
+
+  function leaveNumberRegion(event: React.FocusEvent) {
+    if (inNumberRegion(event.relatedTarget)) return;
+    if (pointerDown.current) pendingNumberBlur.current = true;
+    else setNumberFocusRevision(undefined);
+  }
+
+  useEffect(() => {
+    let timer: number | undefined;
+    const start = () => { pointerDown.current = true; };
+    const end = () => {
+      pointerDown.current = false;
+      if (!pendingNumberBlur.current) return;
+      pendingNumberBlur.current = false;
+      // Wait for the click before removing a row above the target.
+      timer = window.setTimeout(() => {
+        if (!inNumberRegion(document.activeElement)) setNumberFocusRevision(undefined);
+      }, 0);
+    };
+    document.addEventListener('pointerdown', start, true);
+    document.addEventListener('pointerup', end, true);
+    document.addEventListener('pointercancel', end, true);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('pointerdown', start, true);
+      document.removeEventListener('pointerup', end, true);
+      document.removeEventListener('pointercancel', end, true);
+    };
+  }, []);
+
   function changeCard(card: ToolCard, open: boolean) {
     cardEpoch.current++;
     active.current = open ? card : null;
     setActiveCard(active.current);
-    setError(''); setFlowError(''); setNoteError(''); setComposing(false);
+    setNumberFocusRevision(undefined);
+    setError(''); setFlowError(''); setComposing(false);
     if (open && card === 'connector') {
-      if (connectorRevision.current !== currentSelection.current.revision) setDraft(currentSelection.current.draft ?? emptyDraft);
+      if (connectorRevision.current !== currentSelection.current.revision) {
+        const sel = currentSelection.current;
+        const nextDraft = sel.draft ?? emptyDraft;
+        setDraft((sel.kind === 'one' || sel.kind === 'pair') && sel.condition ? { ...nextDraft, color: conditionColor } : nextDraft);
+      }
       connectorRevision.current = currentSelection.current.revision;
       attemptedPair.current = currentSelection.current.revision;
     }
     post({ type: 'active-card', card: active.current });
   }
 
-  function addNote(draft: NoteDraft) {
+  function submitNote(draft: NoteDraft, mode: 'add' | 'update') {
     if (active.current !== 'notes' || !allowFeature()) return;
     const requestId = ++sequence.current; noteRequest.current = requestId; requestEpoch.current.notes = cardEpoch.current;
-    setNotePending(true); setNoteError('');
-    post({ type: 'insert-note', requestId, revision: revision.current, draft });
+    setNotePending(true);
+    post({ type: mode === 'update' ? 'update-note' : 'insert-note', requestId, revision: revision.current, draft });
   }
 
   function apply(automatic: boolean) {
@@ -205,17 +264,25 @@ export function App() {
     post({ type: 'apply', revision: selection.revision, draft, requestId, automatic });
   }
 
+  function associate(action: AnnotationAction) {
+    if (active.current !== 'connector' || associationRequest.current || !allowFeature()) return;
+    const id = ++sequence.current;
+    associationRequest.current = { id, epoch: cardEpoch.current };
+    setAssociationPending(true);
+    post({ type: 'annotation-link', action, revision: selection.revision, requestId: id });
+  }
+
   useEffect(() => {
-    if (activeCard !== 'connector' || setup || foundation.status === 'checking' || !initialized || !settings.auto || pending || flowPending || gesturePending || notePending || composing || error) return;
+    if (activeCard !== 'connector' || setup || foundation.status === 'checking' || !initialized || !settings.auto || pending || associationPending || flowPending || gesturePending || notePending || composing || error) return;
     if (selection.kind === 'pair' && attemptedPair.current !== selection.revision) {
       attemptedPair.current = selection.revision;
       apply(true);
     } else if (selection.kind === 'connector' && selection.draft &&
-      (draft.number !== selection.draft.number || draft.content !== selection.draft.content || draft.color !== selection.draft.color)) {
+      ((!selection.numberReadOnly && !selection.association && draft.number !== selection.draft.number) || draft.content !== selection.draft.content || draft.color !== selection.draft.color)) {
       const timer = window.setTimeout(() => apply(true), 250);
       return () => window.clearTimeout(timer);
     }
-  }, [activeCard, initialized, settings.auto, selection, draft, pending, flowPending, gesturePending, notePending, composing, error, setup, foundation.status]);
+  }, [activeCard, initialized, settings.auto, selection, draft, pending, associationPending, flowPending, gesturePending, notePending, composing, error, setup, foundation.status]);
 
   useEffect(() => {
     if (!setup || foundation.status !== 'ready') return;
@@ -264,8 +331,13 @@ export function App() {
   }
 
   const validTarget = selection.kind === 'pair' || selection.kind === 'connector';
-  const inputDisabled = !initialized || flowPending || gesturePending || notePending || (pending && selection.kind !== 'connector');
-  const actionEnabled = initialized && (foundation.status !== 'ready' || (!pending && !flowPending && !gesturePending && !composing && validTarget && (!settings.auto || !!error)));
+  const inputDisabled = !initialized || associationPending || flowPending || gesturePending || notePending || (pending && selection.kind !== 'connector');
+  const actionEnabled = initialized && (foundation.status !== 'ready' || (!pending && !associationPending && !flowPending && !gesturePending && !composing && validTarget && (!settings.auto || !!error)));
+  const association = selection.association;
+  const associated = association?.status === 'linked' || association?.status === 'missing';
+  const singleLine = selection.kind === 'connector' && selection.ids.length === 1 && selection.connectorIds?.[0] === selection.ids[0];
+  const showAssociation = !!association || (singleLine && numberFocusRevision === selection.revision);
+  const associationBusy = inputDisabled || pending || composing;
   const actionText = foundation.status !== 'ready' ? '设置 Foundation' : error && validTarget ? '重试' :
     !settings.auto && validTarget ? (selection.kind === 'connector' ? 'Update connector' : 'Connect') :
     selection.kind === 'connector' ? '修改将自动应用到当前连线' : selection.label;
@@ -281,13 +353,24 @@ export function App() {
     }}><Card expanded={activeCard === 'connector'} onExpandedChange={open => changeCard('connector', open)} className="connector-card" title="Connector" id="connector">
       <div className="controls">
         <EndpointPreview />
-        <input aria-label="编号" placeholder="编号" value={draft.number} disabled={inputDisabled} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onChange={event => setDraft({ ...draft, number: event.target.value })} />
+        <input ref={numberInput} aria-label="编号" placeholder="编号" value={draft.number} disabled={inputDisabled || selection.kind === 'annotation'}
+          readOnly={associated || selection.numberReadOnly} aria-describedby={showAssociation ? 'annotation-link-status' : undefined}
+          onFocus={() => { if (singleLine && !associated) setNumberFocusRevision(selection.revision); }} onBlur={leaveNumberRegion}
+          onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onChange={event => setDraft({ ...draft, number: event.target.value })} />
         <div className={`content-field ${selection.condition ? 'with-condition' : ''}`}>
           {selection.condition ? <span className="condition-tag" style={{ background: conditionColor }}>条件</span> : null}
           <input aria-label="内容" placeholder="内容" value={draft.content} disabled={inputDisabled} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onChange={event => setDraft({ ...draft, content: event.target.value })} />
         </div>
         <EndpointPreview end />
       </div>
+      {showAssociation ? <div className="annotation-link-row" ref={associationRow} onBlur={leaveNumberRegion} aria-busy={associationPending}>
+        <span id="annotation-link-status" data-associated={associated} aria-live="polite">{association?.label ?? '同时选中连接线和标注组件后可相互关联'}</span>
+        {associated ? <>
+          <button type="button" disabled={associationBusy || association.status === 'missing'} onClick={() => associate('locate')}>定位标注</button>
+          <button type="button" className="unlink" disabled={associationBusy} onClick={() => associate('unlink')}>解除关联</button>
+        </> : <button type="button" aria-disabled={associationBusy || association?.status !== 'ready'}
+          onClick={() => { if (!associationBusy && association?.status === 'ready') associate('link'); }}>关联编号</button>}
+      </div> : null}
       <ColorPalette colors={settings.colors} color={draft.color} disabled={inputDisabled} conditionOnly={Boolean(selection.condition)} onSelect={color => setDraft({ ...draft, color })} onSave={colors => saveSettings({ ...settings, colors })} />
       <button type="button" className={`action ${actionEnabled ? 'enabled' : ''}`} aria-live="polite" aria-busy={pending} disabled={!actionEnabled} onClick={() => apply(false)}>{actionText}</button>
       {error ? <p className="error" role="alert">{error}</p> : null}
@@ -296,6 +379,6 @@ export function App() {
     </Card>
     <FlowchartCard expanded={activeCard === 'flowchart'} onExpandedChange={open => changeCard('flowchart', open)} disabled={!initialized || pending || flowPending || gesturePending || notePending} pending={flowPending} error={flowError} onInsert={insertShape} />
     <GestureCard expanded={activeCard === 'gesture'} onExpandedChange={open => changeCard('gesture', open)} disabled={!initialized || pending || flowPending || gesturePending || notePending} pending={gesturePending} onInsert={insertGesture} />
-    <HandoffNotesCard expanded={activeCard === 'notes'} onExpandedChange={open => changeCard('notes', open)} disabled={!initialized || pending || flowPending || gesturePending} pending={notePending} target={noteTarget} error={noteError} onAdd={addNote} /></main>
+    <HandoffNotesCard expanded={activeCard === 'notes'} onExpandedChange={open => changeCard('notes', open)} disabled={!initialized || pending || flowPending || gesturePending} pending={notePending} target={noteTarget} onSubmit={submitNote} /></main>
   </div>;
 }

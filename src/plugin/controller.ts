@@ -1,8 +1,9 @@
-import { captureNoteTarget, insertNote } from './notes';
-import { captureAnnotationTarget, insertAnnotations } from './annotation';
+import { captureExistingNoteTarget, captureNoteTarget, inspectNoteSelection, insertNote, updateNote } from './notes';
+import { annotationComponentKey, captureAnnotationTarget, insertAnnotations } from './annotation';
+import { annotationLink, annotationNumber, isOnPage, selectedAnnotation, setAnnotationLink } from './annotation-link';
 import { captureGestureTarget, insertGestures } from './gesture';
 import { showToast } from './toast';
-import { emptyDraft, type Draft, type FromPlugin, type SelectionState, type Settings, type ToPlugin, type ToolCard, validDraft, validSettings } from '../shared';
+import { emptyDraft, type AnnotationAssociation, type Draft, type FromPlugin, type SelectionState, type Settings, type ToPlugin, type ToolCard, validDraft, validSettings } from '../shared';
 import { isConditionNode, isConnectableType, labelText, magnets, readLabel, selectionState } from './logic';
 import { captureFlowchartTarget, insertFlowchart } from './flowchart';
 import { archiveFoundation, findFoundation, validateFoundation, FoundationError, type Foundation } from './foundation';
@@ -11,6 +12,14 @@ const font = { family: 'Noto Sans SC', style: 'Medium' };
 const defaultFonts: FontName[] = [{ family: 'Inter', style: 'Medium' }, { family: 'Inter', style: 'Regular' }, font];
 const metadataKey = 'ue-connector-v1';
 const settingsKey = 'ue-settings-v1';
+
+function rgbFromHex(hex: string): RGB {
+  return {
+    r: parseInt(hex.slice(1, 3), 16) / 255,
+    g: parseInt(hex.slice(3, 5), 16) / 255,
+    b: parseInt(hex.slice(5, 7), 16) / 255,
+  };
+}
 
 function readDraft(node: ConnectorNode): Draft {
   let saved: Draft | undefined;
@@ -22,7 +31,8 @@ function readDraft(node: ConnectorNode): Draft {
   const color = paint?.type === 'SOLID'
     ? '#' + [paint.color.r, paint.color.g, paint.color.b].map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('').toUpperCase()
     : emptyDraft.color;
-  return { ...readLabel(node.text.characters, saved), color };
+  const label = readLabel(node.text.characters, saved);
+  return { ...label, number: annotationLink(node) && saved ? saved.number : label.number, color };
 }
 
 export class ConnectorController {
@@ -39,6 +49,8 @@ export class ConnectorController {
   private watchingFoundation = false;
   private foundationWarning = false;
   private foundationTimer: ReturnType<typeof setTimeout> | undefined;
+  private annotationTimer: ReturnType<typeof setTimeout> | undefined;
+  private observedPage?: PageNode;
 
   constructor(private api: PluginAPI) {}
 
@@ -49,9 +61,10 @@ export class ConnectorController {
     if (validSettings(saved)) this.settings = saved;
     await this.api.loadAllPagesAsync();
     this.api.on('selectionchange', () => this.selection());
-    this.api.on('currentpagechange', () => { this.signature = ''; this.selection(); this.scheduleFoundationCheck(); });
+    this.api.on('currentpagechange', () => { this.observeAnnotationPage(); this.signature = ''; this.selection(); this.scheduleFoundationCheck(); });
     this.api.on('documentchange', () => { this.noteSelection(); this.scheduleFoundationCheck(); });
     this.api.ui.onmessage = (message: ToPlugin) => this.receive(message);
+    this.observeAnnotationPage();
   }
 
   private selection(force = false) {
@@ -59,7 +72,8 @@ export class ConnectorController {
     const signature = this.api.currentPage.id + ':' + nodes.map(n => n.id).sort().join(',');
     if (!force && signature === this.signature) return;
     this.signature = signature;
-    let state = selectionState(nodes, this.state, this.state.revision + 1);
+    const previous = this.state.kind === 'annotation' && this.state.ids.length === 1 ? { ...this.state, kind: 'one' as const } : this.state;
+    let state = selectionState(nodes, previous, this.state.revision + 1);
     if (state.kind === 'invalid' && nodes.length > 0) {
       const childConnectors: string[] = [];
       for (const node of nodes) {
@@ -87,6 +101,13 @@ export class ConnectorController {
       revision: state.revision, ids: nodes.map(node => node.id), kind: 'annotation', label: '已选中标注，点击标注可继续新增',
     };
     else this.annotationSelection = '';
+    const association = this.association(nodes);
+    if (association && nodes.some(selectedAnnotation)) {
+      state = { revision: state.revision, ids: nodes.map(n => n.id), kind: 'annotation', label: '编辑编号关联', association };
+    } else if (association) {
+      state.association = association;
+      this.scheduleAnnotationSync();
+    }
     this.state = state;
     if (this.state.kind === 'connector') {
       const targetId = this.state.connectorIds?.[0] ?? this.state.ids[0];
@@ -103,11 +124,108 @@ export class ConnectorController {
       }
       if (targetNode && targetNode.type === 'CONNECTOR') {
         this.state.draft = readDraft(targetNode);
+        if (!association && annotationLink(targetNode)) this.state.numberReadOnly = true;
         void this.connectorCondition(targetNode, this.state);
       }
     }
     this.send({ type: 'selection', selection: this.state });
     this.noteSelection();
+  }
+
+  private association(nodes: readonly SceneNode[]): AnnotationAssociation | undefined {
+    const annotations = nodes.flatMap(node => selectedAnnotation(node) ?? []);
+    const lines = nodes.filter((node): node is ConnectorNode => node.type === 'CONNECTOR');
+    if (nodes.length === 1 && lines.length === 1 && annotationLink(lines[0])) return { status: 'linked', label: '已关联' };
+    if (!annotations.length) return;
+    // An ordinary pair of connectable endpoints still uses the existing create flow.
+    if (nodes.length === 2 && !lines.length && nodes.every(node => isConnectableType(node.type))) return;
+    const waiting = (label: string): AnnotationAssociation => ({ status: 'waiting', label });
+    if (nodes.length === 1) return waiting('按住 Shift，追加选择一条已有连线');
+    if (nodes.length !== 2 || annotations.length !== 1 || lines.length !== 1) return waiting('请选择一条已有连线和一个标注组件');
+    const [line] = lines, [annotation] = annotations;
+    const page = this.api.currentPage;
+    if (!isOnPage(line, page) || !isOnPage(annotation, page)) return waiting('请选择工作画布中的连线与标注');
+    if (annotationLink(line)) return waiting('此连线已关联，请单选连线后解除');
+    if (page.findAllWithCriteria({ types: ['CONNECTOR'] }).some(item => annotationLink(item) === annotation.id)) return waiting('此标注已关联另一条连线');
+    const number = annotationNumber(annotation)?.trim();
+    return number ? { status: 'ready', label: '关联后使用标注编号 ' + number } : waiting('请先填写标注编号');
+  }
+
+  private readonly annotationChanges = ({ nodeChanges }: NodeChangeEvent) => {
+    if (nodeChanges.some(change => change.type !== 'PROPERTY_CHANGE' ||
+      change.properties.some(key => key === 'componentProperties' || key === 'parent' || key === 'pluginData'))) {
+      this.scheduleAnnotationSync();
+    }
+  };
+
+  private observeAnnotationPage() {
+    this.observedPage?.off?.('nodechange', this.annotationChanges);
+    this.observedPage = this.api.currentPage;
+    this.observedPage.on?.('nodechange', this.annotationChanges);
+    this.scheduleAnnotationSync();
+  }
+
+  private scheduleAnnotationSync() {
+    if (this.activeCard !== 'connector') return;
+    const page = this.api.currentPage;
+    const epoch = this.cardEpoch;
+    clearTimeout(this.annotationTimer);
+    this.annotationTimer = setTimeout(() => {
+      this.operations = this.operations.then(() => this.syncAnnotations(page, epoch))
+        .catch(error => { showToast(this.api, '标注编号同步失败：' + (error instanceof Error ? error.message : String(error)), true); });
+    }, 80);
+  }
+
+  private async syncAnnotations(page: PageNode, epoch: number) {
+    const active = () => this.activeCard === 'connector' && epoch === this.cardEpoch && this.api.currentPage.id === page.id;
+    if (!active() || !this.foundationReady) return;
+    const nodes = page.findAllWithCriteria({ types: ['CONNECTOR'] });
+    const missing = new Set<string>();
+    for (const node of nodes) {
+      const id = annotationLink(node);
+      if (!id || !isOnPage(node, page)) continue;
+      const annotation = await this.api.getNodeByIdAsync(id);
+      if (!active()) return;
+      if (!annotation || !isOnPage(annotation, page) || annotationNumber(annotation) === undefined) {
+        missing.add(node.id);
+        continue;
+      }
+      if (annotationNumber(annotation)?.trim() === readDraft(node).number) continue;
+      await this.loadFonts(node);
+      if (!active() || node.removed || annotationLink(node) !== id) continue;
+      const number = annotationNumber(annotation)?.trim();
+      if (number !== undefined && isOnPage(annotation, page) && isOnPage(node, page) && number !== readDraft(node).number) {
+        this.writeAnnotationNumber(node, number);
+      }
+    }
+    if (!active() || !this.current(this.state)) return;
+    const selection = page.selection;
+    const line = selection.length === 1 && selection[0].type === 'CONNECTOR' ? selection[0] : undefined;
+    const association = line && missing.has(line.id) ? { status: 'missing' as const, label: '标注已失效' } : this.association(selection);
+    const wasLinked = this.state.association?.status === 'linked' || this.state.association?.status === 'missing';
+    const displayedLine = line ?? (this.state.kind === 'connector' ? nodes.find(node => node.id === this.state.connectorIds?.[0]) : undefined);
+    const currentNumber = displayedLine && (wasLinked || annotationLink(displayedLine)) ? readDraft(displayedLine).number : undefined;
+    const number = currentNumber !== this.state.draft?.number ? currentNumber : undefined;
+    if (association?.status === this.state.association?.status && association?.label === this.state.association?.label && number === undefined) return;
+    this.state = { ...this.state, association, draft: this.state.draft && number !== undefined ? { ...this.state.draft, number } : this.state.draft };
+    this.send({ type: 'annotation-link-context', revision: this.state.revision, association, number });
+  }
+
+  private writeAnnotationNumber(node: ConnectorNode, number: string) {
+    const draft = { ...readDraft(node), number };
+    const text = labelText(draft);
+    const wasEmpty = !node.text.characters;
+    const locked = node.locked;
+    try {
+      node.locked = false;
+      node.text.characters = text;
+      if (text) node.text.setRangeListOptions(0, text.length, { type: 'NONE' });
+      if (node.textBackground) {
+        if (!text) node.textBackground.fills = [];
+        else if (wasEmpty) node.textBackground.fills = [{ type: 'SOLID', color: rgbFromHex(draft.color) }];
+      }
+      node.setPluginData(metadataKey, JSON.stringify(draft));
+    } finally { node.locked = locked; }
   }
 
   private async connectorCondition(node: ConnectorNode, target: SelectionState) {
@@ -123,9 +241,11 @@ export class ConnectorController {
     } catch { /* A deleted endpoint cannot provide a condition context. */ }
   }
 
-  private noteSelection() {
-    try { captureNoteTarget(this.api); this.send({ type: 'note-selection', revision: this.state.revision, valid: true, reason: '' }); }
-    catch (error) { this.send({ type: 'note-selection', revision: this.state.revision, valid: false, reason: error instanceof Error ? error.message : String(error) }); }
+  private async noteSelection() {
+    const revision = this.state.revision;
+    const result = await inspectNoteSelection(this.api);
+    if (revision !== this.state.revision) return;
+    this.send({ type: 'note-selection', revision, ...result });
   }
 
   private cardGuard(card: ToolCard) {
@@ -136,19 +256,31 @@ export class ConnectorController {
   receive(message: ToPlugin) {
     if (!message || typeof message !== 'object') return;
     if (message.type === 'active-card' && (message.card === null || ['connector', 'flowchart', 'gesture', 'notes'].includes(message.card))) {
-      if (this.activeCard !== message.card) { this.activeCard = message.card; this.cardEpoch++; }
-    } else if (message.type === 'insert-note') {
+      if (this.activeCard !== message.card) {
+        this.activeCard = message.card; this.cardEpoch++;
+        if (message.card === 'connector') this.scheduleAnnotationSync();
+      }
+    } else if (message.type === 'annotation-link' && ['link', 'locate', 'unlink'].includes(message.action)) {
+      const target = this.state;
+      const guard = this.cardGuard('connector');
+      this.operations = this.operations.then(() => this.applyAnnotationLink(message, target, guard));
+    } else if (message.type === 'insert-note' || message.type === 'update-note') {
+      const isUpdate = message.type === 'update-note';
       const guard = this.cardGuard('notes');
-      let target: ReturnType<typeof captureNoteTarget> | undefined;
-      try { target = captureNoteTarget(this.api); } catch {}
+      let addTarget: ReturnType<typeof captureNoteTarget> | undefined;
+      if (!isUpdate) try { addTarget = captureNoteTarget(this.api); } catch {}
       this.operations = this.operations.then(async () => {
         try {
           guard();
-          if (!target || message.revision !== this.state.revision) throw new Error('请选择有效 Frames 后重试。');
+          if (message.revision !== this.state.revision) throw new Error(isUpdate ? '请选择有效 Note 后重试。' : '请选择有效图层后重试。');
+          const target = isUpdate ? await captureExistingNoteTarget(this.api) : addTarget;
+          if (!target) throw new Error('请选择有效图层后重试。');
           const foundation = await this.requireFoundation();
-          await insertNote(this.api, target, message.draft, () => { guard(); validateFoundation(foundation.root); if (message.revision !== this.state.revision || foundation.root.removed) throw new Error('目标或 Foundation 已变化，请重试。'); });
+          const assertCurrent = () => { guard(); validateFoundation(foundation.root); if (message.revision !== this.state.revision || foundation.root.removed) throw new Error('目标或 Foundation 已变化，请重试。'); };
+          if (target.kind === 'update') await updateNote(this.api, target, message.draft, assertCurrent);
+          else await insertNote(this.api, target, message.draft, assertCurrent);
           this.send({ type: 'note-result', requestId: message.requestId, revision: message.revision });
-          showToast(this.api, '已添加 Handoff Note');
+          showToast(this.api, isUpdate ? '已更新 Handoff Note' : '已添加 Handoff Note');
         } catch (error) { this.send({ type: 'note-result', requestId: message.requestId, revision: message.revision, error: error instanceof Error ? error.message : String(error) }); }
       });
     } else if (message.type === 'toast' && typeof message.message === 'string' && message.message.trim()) {
@@ -240,6 +372,61 @@ export class ConnectorController {
     return target.revision === this.state.revision && target.ids.slice().sort().join(',') === ids;
   }
 
+  private async applyAnnotationLink(message: Extract<ToPlugin, { type: 'annotation-link' }>, target: SelectionState, guard: () => void) {
+    const result: Extract<FromPlugin, { type: 'annotation-link-result' }> = {
+      type: 'annotation-link-result', requestId: message.requestId, revision: message.revision,
+    };
+    const page = this.api.currentPage;
+    const verify = () => {
+      guard();
+      if (page.id !== this.api.currentPage.id || message.revision !== target.revision || !this.current(target)) throw new Error('选区已变化，请重新选择。');
+    };
+    try {
+      verify();
+      const foundation = await this.requireFoundation();
+      verify();
+      const lines = page.selection.filter((node): node is ConnectorNode => node.type === 'CONNECTOR');
+      const line = lines[0];
+      if (lines.length !== 1 || !isOnPage(line, page)) throw new Error('请选择一条已有连线。');
+      const source = annotationLink(line);
+      if (message.action === 'link') {
+        const context = this.association(page.selection);
+        if (context?.status !== 'ready') throw new Error(context?.label || '请同时选中一条连线和一个标注。');
+        const annotation = page.selection.flatMap(node => selectedAnnotation(node) ?? [])[0];
+        const [component] = await Promise.all([annotation.getMainComponentAsync(), this.loadFonts(line)]);
+        verify();
+        validateFoundation(foundation.root);
+        const number = annotationNumber(annotation)?.trim();
+        const latest = this.association(page.selection);
+        if (line.removed || annotation.removed || component?.key !== annotationComponentKey || !number || latest?.status !== 'ready') {
+          throw new Error(latest?.status === 'waiting' ? latest.label : '请选择有效的 Kit 标注和连线。');
+        }
+        this.writeAnnotationNumber(line, number);
+        setAnnotationLink(line, annotation.id);
+        this.api.commitUndo();
+        page.selection = [line];
+      } else {
+        if (page.selection.length !== 1 || !source) throw new Error('请单选已关联的连线。');
+        if (message.action === 'unlink') {
+          setAnnotationLink(line);
+          this.api.commitUndo();
+          this.state = { ...this.state, association: undefined };
+          this.send({ type: 'annotation-link-context', revision: this.state.revision });
+          return;
+        } else {
+          const annotation = await this.api.getNodeByIdAsync(source);
+          verify();
+          if (annotation?.type !== 'INSTANCE' || !isOnPage(annotation, page) || annotationNumber(annotation) === undefined) throw new Error('标注已失效，可解除关联。');
+          page.selection = [annotation];
+          this.api.viewport.scrollAndZoomIntoView([annotation]);
+        }
+      }
+      this.selection(true);
+    } catch (error) {
+      result.error = error instanceof Error ? error.message : String(error);
+    } finally { this.send(result); }
+  }
+
   private async loadFonts(node?: ConnectorNode) {
     const fonts: FontName[] = [...defaultFonts];
     if (node) {
@@ -273,11 +460,7 @@ export class ConnectorController {
       node.connectorEndStrokeCap = 'ARROW_LINES';
       node.connectorLineType = 'ELBOWED';
       node.strokeWeight = 4;
-      const color = {
-        r: parseInt(draft.color.slice(1, 3), 16) / 255,
-        g: parseInt(draft.color.slice(3, 5), 16) / 255,
-        b: parseInt(draft.color.slice(5, 7), 16) / 255,
-      };
+      const color = rgbFromHex(draft.color);
       node.strokes = [{ type: 'SOLID', color }];
 
       const text = labelText(draft);
@@ -352,6 +535,7 @@ export class ConnectorController {
       this.foundationWarning = false;
       this.watchingFoundation = false;
       this.send({ type: 'foundation', state: { status: 'ready' } });
+      this.scheduleAnnotationSync();
     } catch (error) { this.foundationFailure(error, false); }
   }
 
@@ -381,7 +565,7 @@ export class ConnectorController {
         await this.requireFoundation();
         if (!current() || nodes.some(n => n.removed)) return;
         for (const node of nodes) {
-          this.write(node, message.draft);
+          this.write(node, annotationLink(node) ? { ...message.draft, number: readDraft(node).number } : message.draft);
         }
         this.api.commitUndo();
         result.draft = readDraft(nodes[0]);

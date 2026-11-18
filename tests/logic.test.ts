@@ -85,5 +85,6 @@ test('condition pairs recognize native diamonds in either direction independentl
   assert.equal(selectionState([condition, { ...condition, id: 'second' }], undefined, 1).condition, true);
   assert.equal(selectionState([a, { ...b, name: '条件' }], undefined, 1).condition, false);
   assert.equal(selectionState([a, { ...condition, shapeType: 'SQUARE' }], undefined, 1).condition, false);
-  assert.equal(selectionState([condition], undefined, 1).condition, undefined);
+  assert.equal(selectionState([condition], undefined, 1).condition, true);
+  assert.equal(selectionState([a], undefined, 1).condition, false);
 });

@@ -9,11 +9,11 @@ export function captureGestureTarget(api: PluginAPI) {
   return { page, nodes: [...page.selection], selection: selectionKey(page), center: { ...api.viewport.center } };
 }
 
-function containerFor(node: SceneNode, page: PageNode): FrameNode | PageNode {
-  let result: FrameNode | PageNode = page;
+export function outermostPlacementContainer(node: SceneNode, page: PageNode): FrameNode | SectionNode | PageNode {
+  let result: FrameNode | SectionNode | PageNode = page;
   let current: BaseNode | null = node;
   while (current && current.type !== 'PAGE') {
-    if (current.type === 'FRAME') result = current;
+    if (current.type === 'FRAME' || current.type === 'SECTION') result = current;
     current = current.parent;
   }
   return result;
@@ -31,7 +31,7 @@ function writable(node: BaseNode, foundationId: string, destination = false) {
   }
 }
 
-function localPoint(parent: FrameNode | PageNode, x: number, y: number) {
+function localPoint(parent: FrameNode | SectionNode | PageNode, x: number, y: number) {
   if (parent.type === 'PAGE') return { x, y };
   const [[a, c, e], [b, d, f]] = parent.absoluteTransform;
   const determinant = a * d - b * c;
@@ -62,7 +62,7 @@ export async function insertGestures(api: PluginAPI, id: string, snapshot: Retur
     if (['CONNECTOR', 'SLICE'].includes(node.type)) throw new Error('请选择普通图层或 Gesture 实例。');
     const bounds = node.absoluteBoundingBox;
     if (!bounds) throw new Error('选中图层缺少有效边界，无法放置 Gesture。');
-    const parent = containerFor(node, page);
+    const parent = outermostPlacementContainer(node, page);
     writable(parent, foundation.root.id, true);
     return { kind: 'insert' as const, parent, point: localPoint(parent, bounds.x + bounds.width, bounds.y + bounds.height) };
   });

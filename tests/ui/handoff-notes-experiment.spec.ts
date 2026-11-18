@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 
 async function target(page: Page, valid = true, revision = 1) {
-  await page.evaluate(({ valid, revision }) => window.dispatchEvent(new MessageEvent('message', { data: { pluginMessage: { type: 'note-selection', target: { valid, revision, reason: valid ? '' : 'Select frames to add notes' } } } })), { valid, revision });
+  await page.evaluate(({ valid, revision }) => window.dispatchEvent(new MessageEvent('message', { data: { pluginMessage: { type: 'note-selection', target: { valid, revision, reason: valid ? '' : 'Select layers to add notes' } } } })), { valid, revision });
 }
 async function open(page: Page) {
   await page.addInitScript(() => { (window as any).notesMessages = []; window.addEventListener('message', event => { if (event.data?.pluginMessage) (window as any).notesMessages.push(event.data.pluginMessage); }); });
@@ -20,8 +20,8 @@ test('starts collapsed, reuses Card spacing, five types and original chevron wit
   await page.getByRole('combobox', { name: 'Note Type' }).click();
   await expect(page.getByRole('option')).toHaveCount(5);
   await page.getByRole('combobox', { name: 'Note Type' }).press('Escape');
-  await expect(page.getByRole('button', { name: 'Select frames to add notes' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Select frames to add notes' })).toHaveCSS('opacity', '0.35');
+  await expect(page.getByRole('button', { name: 'Select layers to add notes' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Select layers to add notes' })).toHaveCSS('opacity', '0.35');
   await expect(page.getByRole('switch', { name: 'Href' })).not.toBeChecked();
   await expect(page.getByRole('textbox', { name: 'Href 链接' })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

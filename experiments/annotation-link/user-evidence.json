@@ -1,0 +1,23 @@
+{
+  "inspect": {
+    "phase": "inspect",
+    "evidence": {
+      "frameId": "123:2660", "annotationId": "123:2663", "connectorId": "123:2669",
+      "startId": "123:2661", "endId": "123:2662",
+      "watchKey": "##44376:3", "number": "3", "events": ["componentProperties"]
+    },
+    "properties": { "##44376:3": { "type": "TEXT", "value": "3" } },
+    "text": "3 · 实验正文 · 保持不变", "nativeType": "CONNECTOR", "matched": true,
+    "selection": ["I123:2663;44376:1487"]
+  },
+  "synchronized": {
+    "phase": "synchronized",
+    "evidence": {
+      "frameId": "123:2673", "annotationId": "123:2676", "connectorId": "123:2682",
+      "startId": "123:2674", "endId": "123:2675",
+      "watchKey": "##44376:3", "number": "4", "events": ["componentProperties"]
+    },
+    "properties": { "##44376:3": { "type": "TEXT", "value": "4" } },
+    "text": "4 · 实验正文 · 保持不变"
+  }
+}

@@ -5,7 +5,7 @@ import type { NoteDraft } from './notes';
 
 const post = (message: object) => parent.postMessage({ pluginMessage: message }, '*');
 function Experiment() {
-  const [target, setTarget] = useState({ valid: false, reason: 'Select frames to add notes', revision: 0 });
+  const [target, setTarget] = useState({ valid: false, reason: 'Select layers to add notes', revision: 0 });
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [report, setReport] = useState('');
@@ -33,7 +33,7 @@ function Experiment() {
   }
   return <div className="app">
     <nav className="tabs" aria-label="功能场景"><span aria-current="page">Flow</span></nav>
-    <main><HandoffNotesCard disabled={false} pending={pending} target={target} error={error} onAdd={draft => request('add-note', draft)} /></main>
+    <main><HandoffNotesCard disabled={false} pending={pending} target={target} onSubmit={draft => request('add-note', draft)} /></main>
     <aside className="probe-tools">
       <p>独立开发插件实验 · 仅在 Kit / Test 页运行。套件只创建本次测试区，不修改原设计。</p>
       <div className="probe-actions">

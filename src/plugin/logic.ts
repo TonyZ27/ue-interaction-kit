@@ -23,7 +23,7 @@ export function selectionState(nodes: readonly Selected[], previous: SelectionSt
       label: connectors.length === 1 ? '编辑选中的 Connector' : `编辑选中的 ${connectors.length} 个 Connector`,
     };
   }
-  if (nodes.length === 1 && isConnectableType(nodes[0].type)) return { ...base, kind: 'one', label: `起点：${nodes[0].name} · Shift 选择终点` };
+  if (nodes.length === 1 && isConnectableType(nodes[0].type)) return { ...base, kind: 'one', condition: isConditionNode(nodes[0]), label: `起点：${nodes[0].name} · Shift 选择终点` };
   if (nodes.length === 2 && nodes.every(n => isConnectableType(n.type))) {
     const condition = nodes.some(isConditionNode);
     if (previous?.kind === 'one' && base.ids.includes(previous.ids[0])) {

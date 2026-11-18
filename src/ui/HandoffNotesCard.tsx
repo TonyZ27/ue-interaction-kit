@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type CompositionEvent } from 'react';
 import { Card } from './Card';
+import { toast } from './toast';
 import chevron from './assets/note-type-chevron.svg';
 import { noteTypes, validHref, versionPattern, type NoteDraft, type NoteType } from '../notes';
 
@@ -45,8 +46,10 @@ function NoteTypeSelector({ value, disabled, onChange }: { value: NoteType; disa
   </div>;
 }
 
-export function HandoffNotesCard({ expanded, onExpandedChange, disabled, pending, target, error, onAdd }: {
-  expanded?: boolean; onExpandedChange?: (expanded: boolean) => void; disabled: boolean; pending: boolean; target: { valid: boolean; reason: string }; error: string; onAdd: (draft: NoteDraft) => void;
+export function HandoffNotesCard({ expanded, onExpandedChange, disabled, pending, target, onSubmit }: {
+  expanded?: boolean; onExpandedChange?: (expanded: boolean) => void; disabled: boolean; pending: boolean;
+  target: { valid: boolean; reason: string; mode?: 'add' | 'update'; draft?: NoteDraft; revision?: number };
+  onSubmit: (draft: NoteDraft, mode: 'add' | 'update') => void;
 }) {
   const [type, setType] = useState<NoteType>('Update');
   const [version, setVersion] = useState('');
@@ -54,6 +57,25 @@ export function HandoffNotesCard({ expanded, onExpandedChange, disabled, pending
   const [hrefEnabled, setHrefEnabled] = useState(false);
   const [href, setHref] = useState('');
   const [composing, setComposing] = useState(false);
+  const wasUpdate = useRef(false);
+  useEffect(() => {
+    if (target.mode === 'update' && target.draft) {
+      wasUpdate.current = true;
+      setType(target.draft.type);
+      setVersion(target.draft.version);
+      setContent(target.draft.content);
+      setHrefEnabled(Boolean(target.draft.href));
+      setHref(target.draft.href);
+    } else if (wasUpdate.current) {
+      wasUpdate.current = false;
+      setType('Update');
+      setVersion('');
+      setContent('');
+      setHrefEnabled(false);
+      setHref('');
+    }
+  }, [target.mode, target.revision, target.draft]);
+  const mode = target.mode === 'update' ? 'update' : 'add';
   const invalidVersion = !versionPattern.test(version);
   const invalidHref = hrefEnabled && !validHref(href);
   const enabled = !disabled && !pending && target.valid && !composing && !invalidVersion && !invalidHref;
@@ -77,15 +99,15 @@ export function HandoffNotesCard({ expanded, onExpandedChange, disabled, pending
       <label className="auto-option"><span>Href</span><input type="checkbox" role="switch" aria-label="Href" checked={hrefEnabled} disabled={disabled || pending} onChange={event => setHrefEnabled(event.target.checked)} /><span className="switch" /></label>
       {hrefEnabled ? <input className="notes-link" aria-label="Href 链接" placeholder="Copy Link here" value={href} disabled={disabled || pending}
         aria-invalid={!composing && href !== '' && invalidHref ? true : undefined}
-        onCompositionStart={startComposition} onCompositionEnd={endComposition} onChange={event => setHref(event.target.value)} /> : null}
+        onCompositionStart={startComposition} onCompositionEnd={endComposition}
+        onBlur={() => { if (!composing && href !== '' && invalidHref) toast('请填写有效的 http(s) 链接。', true); }}
+        onChange={event => setHref(event.target.value)} /> : null}
     </div>
     <button type="button" className={`action ${target.valid ? 'enabled' : ''}`} disabled={!enabled} aria-busy={pending}
-      onClick={() => onAdd({ type, version, content, href: hrefEnabled ? href.trim() : '' })}>
-      {pending ? 'Adding Note…' : target.valid ? 'Add Note' : 'Select frames to add notes'}
+      onClick={() => onSubmit({ type, version, content, href: hrefEnabled ? href.trim() : '' }, mode)}>
+      {pending ? (mode === 'update' ? 'Updating Note…' : 'Adding Note…') : target.valid ? (mode === 'update' ? 'Update Note' : 'Add Note') : 'Select layers to add notes'}
     </button>
     {!composing && version && invalidVersion ? <p className="error" role="alert">版本号需为数字段，例如 1.2 或 1.2.3。</p> : null}
-    {!composing && hrefEnabled && href && invalidHref ? <p className="error" role="alert">请填写有效的 http(s) 链接。</p> : null}
-    {!target.valid && target.reason !== 'Select frames to add notes' ? <p className="error" role="status">{target.reason}</p> : null}
-    {error ? <p className="error" role="alert">{error}</p> : null}
+    {!target.valid && target.reason !== 'Select layers to add notes' ? <p className="error" role="status">{target.reason}</p> : null}
   </Card>;
 }

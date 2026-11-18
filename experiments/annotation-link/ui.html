@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>Annotation Link Probe</title>
+<style>body{font:12px system-ui;margin:12px}p{line-height:1.6}button{margin:0 6px 8px 0;padding:6px}textarea{box-sizing:border-box;width:100%;height:235px}</style>
+<p>仅在 Kit → Test 页操作实验节点。准备后在 Figma 右侧修改标注编号；完成后关闭并重开实验，点击 Inspect。</p>
+<button data-action="prepare">Prepare</button><button data-action="arm">Arm property watch</button><button data-action="inspect">Inspect</button>
+<textarea readonly aria-label="Probe result"></textarea>
+<script>
+for(const button of document.querySelectorAll('button'))button.onclick=()=>parent.postMessage({pluginMessage:button.dataset.action},'*');
+onmessage=({data})=>{if(data.pluginMessage)document.querySelector('textarea').value=JSON.stringify(data.pluginMessage,null,2)};
+</script>
+</html>

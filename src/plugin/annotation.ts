@@ -1,4 +1,4 @@
-import { captureGestureTarget } from './gesture';
+import { captureGestureTarget, outermostPlacementContainer } from './gesture';
 import { validateFoundation, type Foundation } from './foundation';
 
 export const annotationComponentKey = '16d1288239717179825058c8078a749f9a2bf2ee';
@@ -34,12 +34,7 @@ export async function insertAnnotations(api: PluginAPI, snapshot: ReturnType<typ
     if (['CONNECTOR', 'SLICE'].includes(node.type)) throw new Error('请选择普通图层或组件实例。');
     const bounds = node.absoluteBoundingBox;
     if (!bounds) throw new Error('选中图层缺少有效边界，无法放置标注。');
-    let parent: FrameNode | PageNode = page;
-    let current: BaseNode | null = node;
-    while (current && current.type !== 'PAGE') {
-      if (current.type === 'FRAME') parent = current;
-      current = current.parent;
-    }
+    const parent = outermostPlacementContainer(node, page);
     writable(parent, true);
     const x = node.absoluteTransform[0][2], y = node.absoluteTransform[1][2];
     if (parent.type === 'PAGE') return { parent, point: { x, y } };

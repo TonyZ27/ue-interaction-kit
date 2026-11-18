@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { captureNoteTarget, insertNote } from '../src/plugin/notes.ts';
+import { captureExistingNoteTarget, captureNoteTarget, inspectNoteSelection, insertNote, updateNote } from '../src/plugin/notes.ts';
 import { noteComponentKeys, noteSize, validHref, versionPattern } from '../src/notes.ts';
 
 function fixture() {
@@ -23,8 +23,9 @@ function fixture() {
     createInstance() {
       creates++;
       const linkParent = { type: 'FRAME', visible: true, fills: solid({ r: 1, g: 1, b: 1 }, .6) };
-      const texts = ['title', 'content', 'Ver.', 'fill-link'].map(name => ({ type: 'TEXT', name, characters: name, visible: true, hyperlink: null, parent: name === 'fill-link' ? linkParent : null, fills: name === 'title' ? solid({ r: 1, g: 1, b: 1 }) : name === 'fill-link' ? solid({ r: 1, g: 1, b: 1 }, 0) : solid() }));
+      const texts = ['title', 'content', 'Ver.', 'fill-link'].map(name => ({ type: 'TEXT', name, characters: name, visible: true, hyperlink: null, getStyledTextSegments: () => [{ fontName: font }], parent: name === 'fill-link' ? linkParent : null, fills: name === 'title' ? solid({ r: 1, g: 1, b: 1 }) : name === 'fill-link' ? solid({ r: 1, g: 1, b: 1 }, 0) : solid() }));
       const node: any = { type: 'INSTANCE', id: 'note-' + creates, name: '', locked: false, removed: false, parent: null, fills: solid(), strokes: solid(), layoutPositioning: 'AUTO',
+        getMainComponentAsync: async () => source,
         findAllWithCriteria: () => texts, findAll: () => [...texts, linkParent],
         resize(width: number, height: number) { this.width = width; this.height = height; },
         remove() { this.removed = true; if (this.parent) this.parent.children = this.parent.children.filter((child: any) => child !== this); },
@@ -83,12 +84,10 @@ test('rotated parent inverse aligns the note to global canvas axes', () => {
   assert.deepEqual(captureNoteTarget(f.api).bounds.transform, [[0, 1, 100], [-1, 0, 400]]);
 });
 
-test('empty, mixed, locked, component and resource selections reject without creating', () => {
+test('empty, locked, resource or missing-bounds selections reject without creating', () => {
   for (const change of [
     (f: any) => f.page.selection = [],
-    (f: any) => f.b.type = 'INSTANCE',
     (f: any) => f.parent.locked = true,
-    (f: any) => f.parent.type = 'INSTANCE',
     (f: any) => f.parent.name = 'UE Interaction Kit · Foundation v1',
     (f: any) => f.a.absoluteBoundingBox = null,
   ]) {
@@ -136,4 +135,36 @@ test('placement failure removes only the new instance and leaves original Frames
   await assert.rejects(f.run(), /placement failed/);
   assert.equal(f.creates, 1); assert.ok(f.all[0].removed);
   assert.equal(f.a.removed, false); assert.equal(f.b.removed, false); assert.equal(f.a.parent, f.parent);
+});
+
+test('selecting a locked Note reads back its draft and updateNote updates it in place while restoring lock', async () => {
+  const f = fixture();
+  const note: any = await f.run();
+  f.page.selection = [note];
+  const inspected = await inspectNoteSelection(f.api);
+  assert.deepEqual(inspected, { valid: true, mode: 'update', reason: '', draft: { type: 'Update', version: '1.2.3', content: '中文说明', href: '' } });
+
+  const snapshot = await captureExistingNoteTarget(f.api);
+  await updateNote(f.api, snapshot, { type: 'New', version: '2.0', content: '', href: 'https://www.figma.com/' });
+  assert.equal(note.locked, true);
+  assert.equal(note.name, 'Handoff Note · NEW · Ver.2.0');
+  assert.equal(note.width, 1800);
+  assert.equal(note.height, 1000);
+  const after = await inspectNoteSelection(f.api);
+  assert.deepEqual(after, { valid: true, mode: 'update', reason: '', draft: { type: 'New', version: '2.0', content: '', href: 'https://www.figma.com/' } });
+});
+
+test('updateNote rejects locked ancestor and selection changes during font loading', async () => {
+  const f = fixture();
+  const note: any = await f.run();
+  f.page.selection = [note];
+  f.parent.locked = true;
+  assert.equal((await inspectNoteSelection(f.api)).valid, false);
+  await assert.rejects(captureExistingNoteTarget(f.api), /已锁定/);
+
+  f.parent.locked = false;
+  const snapshot = await captureExistingNoteTarget(f.api);
+  f.api.loadFontAsync = async () => { f.page.selection = []; };
+  await assert.rejects(updateNote(f.api, snapshot, { type: 'TBD', version: '3', content: '待定', href: '' }), /已变化/);
+  assert.equal(note.locked, true);
 });

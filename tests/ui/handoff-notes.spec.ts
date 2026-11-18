@@ -40,6 +40,15 @@ test('main Notes pauses Auto connect, validates input and preserves drafts acros
   await type.click();
   const menu = page.getByRole('listbox');
   await expect(menu).toBeVisible();
+  await page.getByRole('option', { name: 'NEW', exact: true }).hover();
+  const options = await menu.getByRole('option').evaluateAll(nodes => nodes.slice(0, 2).map(node => ({
+    y: node.getBoundingClientRect().y,
+    height: node.getBoundingClientRect().height,
+    bg: getComputedStyle(node).backgroundColor,
+  })));
+  expect(options[1].y - (options[0].y + options[0].height)).toBe(2);
+  expect(options[0].bg).toBe('rgba(0, 0, 0, 0.08)');
+  expect(options[1].bg).toBe('rgba(0, 0, 0, 0.05)');
   const box = await menu.boundingBox();
   expect(box!.x + box!.width).toBeLessThanOrEqual(360);
   expect(box!.y + box!.height).toBeLessThanOrEqual(526);
@@ -83,4 +92,71 @@ test('switching away and back releases old Note receipt without displaying its s
   await expect(page.getByRole('button', { name: 'Add Note', exact: true })).toBeEnabled();
   await expect(page.getByRole('alert')).toHaveCount(0);
   await expect(page.getByRole('textbox', { name: '版本号', exact: true })).toHaveValue('3');
+});
+
+test('Href validation and note errors use Toast instead of inline panel alerts, and selecting a Note supports updating it', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as any; w.messages = []; w.toasts = [];
+    w.reply = (pluginMessage: unknown) => window.dispatchEvent(new MessageEvent('message', { data: { pluginMessage } }));
+    window.addEventListener('message', event => {
+      const m = event.data?.pluginMessage;
+      if (!m) return;
+      w.messages.push(m);
+      if (m.type === 'toast') w.toasts.push(m);
+      if (m.type === 'ready') {
+        w.reply({ type: 'init', settings: { auto: true, colors: [] } });
+        w.reply({ type: 'foundation', state: { status: 'ready' } });
+      }
+    });
+  });
+  await page.goto('http://127.0.0.1:4173');
+  await page.getByRole('button', { name: 'Handoff Notes', exact: true }).click();
+  await page.evaluate(() => (window as any).reply({ type: 'note-selection', revision: 1, valid: true, mode: 'add', reason: '' }));
+  await page.getByRole('textbox', { name: '版本号', exact: true }).fill('1.0');
+  await page.getByRole('switch', { name: 'Href', exact: true }).check();
+  const href = page.getByRole('textbox', { name: 'Href 链接', exact: true });
+  await href.fill('not-a-url');
+  await href.blur();
+  await expect.poll(() => page.evaluate(() => (window as any).toasts)).toEqual([
+    { type: 'toast', message: '请填写有效的 http(s) 链接。', error: true },
+  ]);
+  await expect(page.locator('.notes-card [role="alert"]')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Add Note', exact: true })).toBeDisabled();
+
+  await page.evaluate(() => (window as any).reply({
+    type: 'selection',
+    selection: { revision: 2, kind: 'one', ids: ['note-1'], label: '已选 1 个对象' },
+  }));
+  await page.evaluate(() => (window as any).reply({
+    type: 'note-selection',
+    revision: 2,
+    valid: true,
+    mode: 'update',
+    reason: '',
+    draft: { type: 'New', version: '2.5', content: '已有说明', href: 'https://www.figma.com/file/abc' },
+  }));
+  await expect(page.getByRole('combobox', { name: 'Note Type' })).toHaveText('NEW');
+  await expect(page.getByRole('textbox', { name: '版本号', exact: true })).toHaveValue('2.5');
+  await expect(page.getByRole('textbox', { name: '说明内容', exact: true })).toHaveValue('已有说明');
+  await expect(href).toHaveValue('https://www.figma.com/file/abc');
+  const updateButton = page.getByRole('button', { name: 'Update Note', exact: true });
+  await expect(updateButton).toBeEnabled();
+  await page.getByRole('textbox', { name: '说明内容', exact: true }).fill('更新后说明');
+  await updateButton.click();
+  await expect.poll(() => page.evaluate(() => (window as any).messages.find((m: any) => m.type === 'update-note'))).toMatchObject({
+    type: 'update-note',
+    revision: 2,
+    draft: { type: 'New', version: '2.5', content: '更新后说明', href: 'https://www.figma.com/file/abc' },
+  });
+
+  await page.evaluate(() => {
+    const w = window as any, req = w.messages.findLast((m: any) => m.type === 'update-note');
+    w.reply({ type: 'note-result', requestId: req.requestId, revision: 2, error: '更新失败' });
+  });
+  await expect(page.locator('.notes-card [role="alert"]')).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => (window as any).toasts.at(-1))).toEqual({ type: 'toast', message: '更新失败', error: true });
+
+  await page.evaluate(() => (window as any).reply({ type: 'note-selection', revision: 3, valid: false, mode: 'add', reason: 'Select layers to add notes' }));
+  await expect(page.getByRole('textbox', { name: '版本号', exact: true })).toHaveValue('');
+  await expect(page.getByRole('switch', { name: 'Href', exact: true })).not.toBeChecked();
 });
