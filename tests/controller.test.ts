@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ConnectorController } from '../src/plugin/controller.ts';
 import { emptyDraft, type FromPlugin, type SelectionState } from '../src/shared.ts';
+import { annotationComponentKey, numberComponentKey } from '../src/plugin/annotation.ts';
+import { annotationNumberProperty, markerNumberProperty } from '../src/plugin/annotation-link.ts';
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
@@ -21,7 +23,10 @@ function fixture(reparentOnBind = true) {
   const page = {
     id: 'page', type: 'PAGE', selection: [] as any[], appendChild(node: any) { node.parent = page; },
     on(name: string, callback: () => void) { handlers[name] = callback; },
-    findAllWithCriteria({ types }: { types: string[] }) { return types.includes('CONNECTOR') ? connectors.filter(n => !n.removed) : []; },
+    findAllWithCriteria({ types }: { types: string[] }) {
+      if (types.includes('CONNECTOR')) return connectors.filter(n => !n.removed);
+      return types.includes('INSTANCE') ? [...nodes.values()].filter(n => n.type === 'INSTANCE' && !n.removed) : [];
+    },
   };
   function connector(id: string, start: string, end: string, initialFont = { family: 'Noto Sans SC', style: 'Regular' }) {
     const data = new Map<string, string>();
@@ -316,12 +321,34 @@ test('missing Foundation blocks Flowchart and settings in the runtime too', asyn
   const f = fixture(); f.nodes.delete('foundation');
   await f.controller.start(); f.controller.receive({ type: 'ready' }); await tick();
   (f.api as any).viewport = { center: { x: 0, y: 0 } };
-  f.controller.receive({ type: 'active-card', card: 'flowchart' });
+  f.controller.receive({ type: 'active-cards', cards: ['flowchart'] });
   f.controller.receive({ type: 'insert-flowchart', kind: 'process', requestId: 1 });
   f.controller.receive({ type: 'settings', requestId: 2, settings: { auto: false, colors: [] } });
   await tick();
   assert.ok(f.messages.some(m => m.type === 'flowchart-result' && m.error));
   assert.equal(f.stored.has('ue-settings-v1'), false);
+});
+
+test('adding content from the panel restores the native background from the rendered stroke', async () => {
+  const f = fixture();
+  await f.controller.start();
+  f.controller.receive({ type: 'ready' });
+  await tick();
+  const line = f.connector('empty-label', 'a', 'b');
+  // Figma can normalize paint defaults on read-back.
+  let strokes = line.strokes;
+  Object.defineProperty(line, 'strokes', {
+    get: () => strokes.map((paint: SolidPaint) => ({ ...paint, opacity: 1, visible: true, blendMode: 'NORMAL' })),
+    set: (value: Paint[]) => { strokes = value; },
+  });
+  f.select([line]);
+  f.controller.receive({ type: 'apply', revision: f.state().revision, requestId: 1, automatic: true, draft: { ...emptyDraft, content: '面板新增文字' } });
+  await tick();
+  assert.equal(line.text.characters, '面板新增文字');
+  assert.deepEqual(line.textBackground.fills, line.strokes);
+  f.controller.receive({ type: 'apply', revision: f.state().revision, requestId: 2, automatic: true, draft: emptyDraft });
+  await tick();
+  assert.deepEqual(line.textBackground.fills, []);
 });
 
 test('Foundation deleted during a pending font load cancels an existing connector edit', async () => {
@@ -416,7 +443,7 @@ test('batch Gesture results have a distinct selection kind and preserve target m
   } });
   await f.controller.start(); f.controller.receive({ type: 'ready' }); await tick();
   f.select([f.a, f.b]);
-  f.controller.receive({ type: 'active-card', card: 'gesture' });
+  f.controller.receive({ type: 'active-cards', cards: ['gesture'] });
   f.controller.receive({ type: 'insert-gesture', gestureId: 'gesture-44103-509', requestId: 77 }); await tick();
   assert.equal(f.state().kind, 'gesture');
   assert.deepEqual(f.api.currentPage.selection.map((node: any) => node.id), ['gesture-1', 'gesture-2']);
@@ -437,7 +464,7 @@ test('annotation batch receipts preserve metadata and use a distinct selection k
   } });
   await f.controller.start(); f.controller.receive({ type: 'ready' }); await tick();
   f.select([f.a, f.b]);
-  f.controller.receive({ type: 'active-card', card: 'flowchart' });
+  f.controller.receive({ type: 'active-cards', cards: ['flowchart'] });
   f.controller.receive({ type: 'insert-annotation', requestId: 81 }); await tick();
   assert.equal(f.state().kind, 'annotation');
   assert.deepEqual(f.api.currentPage.selection.map((node: any) => node.id), ['mark-1', 'mark-2']);
@@ -452,7 +479,7 @@ test('annotation import errors send matching receipts and use one global error t
   const f = fixture(); (f.api as any).viewport = { center: { x: 0, y: 0 } };
   (f.api as any).importComponentByKeyAsync = async () => { throw new Error('标注导入失败'); };
   await f.controller.start(); f.controller.receive({ type: 'ready' }); await tick();
-  f.select([f.a]); f.controller.receive({ type: 'active-card', card: 'flowchart' }); f.controller.receive({ type: 'insert-annotation', requestId: 82 }); await tick();
+  f.select([f.a]); f.controller.receive({ type: 'active-cards', cards: ['flowchart'] }); f.controller.receive({ type: 'insert-annotation', requestId: 82 }); await tick();
   assert.ok(f.messages.some(m => m.type === 'annotation-result' && m.requestId === 82 && m.error === '标注导入失败'));
   assert.equal(f.notices.filter(text => text === '标注导入失败').length, 1);
   assert.equal(f.api.currentPage.selection[0], f.a);
@@ -470,12 +497,28 @@ test('Gesture size IPC reaches Scale and returns the scaled metadata', async () 
   } });
   await f.controller.start(); f.controller.receive({ type: 'ready' }); await tick();
   f.select([f.a]);
-  f.controller.receive({ type: 'active-card', card: 'gesture' });
+  f.controller.receive({ type: 'active-cards', cards: ['gesture'] });
   f.controller.receive({ type: 'insert-gesture', gestureId: 'gesture-44103-509', size: 80, requestId: 91 }); await tick();
   assert.equal(factor, .5);
   const result = f.messages.find(m => m.type === 'gesture-result' && m.requestId === 91);
   assert.ok(result?.type === 'gesture-result');
   assert.equal(result.nodes?.[0].width, 80); assert.equal(result.nodes?.[0].height, 80);
+});
+
+test('opening Flowchart and Gesture during Connector font loading preserves the Connector request', async () => {
+  const f = fixture();
+  await f.controller.start();
+  f.controller.receive({ type: 'ready' });
+  await tick();
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  f.setFontLoader(() => waiting);
+  f.select([f.a, f.b]); f.apply();
+  await tick();
+  f.controller.receive({ type: 'active-cards', cards: ['connector', 'flowchart', 'gesture'] });
+  f.controller.receive({ type: 'active-cards', cards: ['connector', 'gesture'] });
+  release(); await tick();
+  assert.equal(f.api.currentPage.selection[0].type, 'CONNECTOR');
 });
 
 test('switching away and back during connector font loading cancels the old session with a receipt', async () => {
@@ -485,8 +528,8 @@ test('switching away and back during connector font loading cancels the old sess
   const waiting = new Promise<void>(resolve => { release = resolve; });
   f.setFontLoader(() => waiting);
   f.apply(101); await tick();
-  f.controller.receive({ type: 'active-card', card: 'notes' });
-  f.controller.receive({ type: 'active-card', card: 'connector' });
+  f.controller.receive({ type: 'active-cards', cards: ['notes'] });
+  f.controller.receive({ type: 'active-cards', cards: ['connector'] });
   f.setFontLoader(async () => {});
   release();
   await tick();
@@ -497,7 +540,7 @@ test('switching away and back during connector font loading cancels the old sess
 test('inactive Connector and Notes reject writes and acknowledge matching requests', async () => {
   const f = fixture(); await f.controller.start(); f.controller.receive({ type: 'ready' });
   f.select([f.a, f.b]);
-  f.controller.receive({ type: 'active-card', card: null });
+  f.controller.receive({ type: 'active-cards', cards: [] });
   f.apply(102); await tick();
   assert.equal(f.clones, 0);
   assert.ok(f.messages.some(m => m.type === 'result' && m.requestId === 102 && m.error));
@@ -513,15 +556,15 @@ function noteTarget(f: ReturnType<typeof fixture>) {
 
 test('Notes controller imports one linked instance without changing the original Frame selection', async () => {
   const f = fixture(); noteTarget(f);
-  const texts = ['title', 'content', 'Ver.', 'fill-link'].map(name => ({ name, parent: { type: 'FRAME', visible: true }, characters: '', visible: true }));
+  const texts = ['title', 'content', 'Ver.', 'fill-link'].map(name => ({ name, parent: { type: 'FRAME', visible: true }, characters: '', visible: true, fontName: { family: 'Noto Sans SC', style: 'Medium' } }));
   let created: any;
-  (f.api as any).importComponentByKeyAsync = async (key: string) => ({ key, findAllWithCriteria: () => [], createInstance() {
+  (f.api as any).importComponentByKeyAsync = async (key: string) => ({ key, findAllWithCriteria: () => texts, createInstance() {
     created = { type: 'INSTANCE', name: '', locked: false, removed: false, findAllWithCriteria: () => texts, findAll: () => [],
       resize(width: number, height: number) { Object.assign(this, { width, height }); }, remove() { this.removed = true; } };
     return created;
   } });
   await f.controller.start(); f.controller.receive({ type: 'ready' }); await tick();
-  f.controller.receive({ type: 'active-card', card: 'notes' }); f.select([f.a, f.b]); await tick();
+  f.controller.receive({ type: 'active-cards', cards: ['notes'] }); f.select([f.a, f.b]); await tick();
   assert.ok(f.messages.some(m => m.type === 'note-selection' && m.valid));
   f.controller.receive({ type: 'insert-note', requestId: 110, revision: f.state().revision, draft: { type: 'New', version: '1.2', content: '', href: 'https://www.figma.com/' } });
   await tick();
@@ -536,11 +579,11 @@ test('switching cards during Note import cancels before instance creation and re
   let release!: (component: any) => void, creates = 0;
   (f.api as any).importComponentByKeyAsync = () => new Promise(resolve => { release = resolve; });
   await f.controller.start(); f.controller.receive({ type: 'ready' }); await tick();
-  f.controller.receive({ type: 'active-card', card: 'notes' }); f.select([f.a]);
+  f.controller.receive({ type: 'active-cards', cards: ['notes'] }); f.select([f.a]);
   f.controller.receive({ type: 'insert-note', requestId: 111, revision: f.state().revision, draft: { type: 'Update', version: '2', content: '', href: '' } });
   await tick();
-  f.controller.receive({ type: 'active-card', card: 'gesture' });
-  f.controller.receive({ type: 'active-card', card: 'notes' });
+  f.controller.receive({ type: 'active-cards', cards: ['gesture'] });
+  f.controller.receive({ type: 'active-cards', cards: ['notes'] });
   release({ createInstance() { creates++; } }); await tick();
   assert.equal(creates, 0);
   assert.ok(f.messages.some(m => m.type === 'note-result' && m.requestId === 111 && m.error));
@@ -563,7 +606,7 @@ test('Notes controller reads selected Note and updates it in place while preserv
     findAllWithCriteria: () => texts, findAll: () => [],
   };
   await f.controller.start(); f.controller.receive({ type: 'ready' }); await tick();
-  f.controller.receive({ type: 'active-card', card: 'notes' }); f.select([note]); await tick();
+  f.controller.receive({ type: 'active-cards', cards: ['notes'] }); f.select([note]); await tick();
   assert.ok(f.messages.some(m => m.type === 'note-selection' && m.valid && m.mode === 'update' && m.draft?.version === '1.0'));
   f.controller.receive({ type: 'update-note', requestId: 112, revision: f.state().revision, draft: { type: 'New', version: '2.0', content: '新说明', href: 'https://www.figma.com/' } });
   await tick();
@@ -613,12 +656,12 @@ test('links a native line to a Kit annotation, syncs only its number, and retain
   assert.equal(other.text.characters, '');
   assert.ok(f.messages.some(m => m.type === 'annotation-link-result' && m.requestId === 2 && m.error));
   f.select([line]);
-  f.controller.receive({ type: 'active-card', card: 'gesture' });
+  f.controller.receive({ type: 'active-cards', cards: ['gesture'] });
   mark.componentProperties['##44376:3'].value = '4';
   propertiesChanged();
   await settle();
   assert.equal(line.text.characters, '3 · 正文 · 保留');
-  f.controller.receive({ type: 'active-card', card: 'connector' });
+  f.controller.receive({ type: 'active-cards', cards: ['connector'] });
   await settle();
   assert.equal(line.text.characters, '4 · 正文 · 保留');
   assert.equal(line.strokes, strokes);
@@ -646,6 +689,101 @@ test('links a native line to a Kit annotation, syncs only its number, and retain
   assert.equal(f.state().draft?.number, '5');
 });
 
+test('Flowchart links one number to one annotation and synchronizes both ways while collapsed', async () => {
+  const f = fixture();
+  const page = f.api.currentPage;
+  const instance = (id: string, key: string, property: string, value: string) => {
+    const data = new Map<string, string>();
+    const fields = { [property]: { type: 'TEXT', value } };
+    const node = {
+      id, type: 'INSTANCE', name: id, parent: page, locked: false, componentProperties: fields,
+      getMainComponentAsync: async () => ({ key }),
+      getPluginData: (name: string) => data.get(name) ?? '',
+      setPluginData: (name: string, text: string) => data.set(name, text),
+      setProperties: (values: Record<string, string>) => { fields[property].value = values[property]; },
+    };
+    f.nodes.set(id, node);
+    return { node, get value() { return fields[property].value; }, set value(text: string) { fields[property].value = text; } };
+  };
+  const mark = instance('mark', annotationComponentKey, annotationNumberProperty, '03');
+  const number = instance('number', numberComponentKey, markerNumberProperty, '00');
+  const other = instance('other', numberComponentKey, markerNumberProperty, '00');
+  const line = f.connector('line', 'a', 'b');
+  line.parent = page;
+  line.text.characters = '正文';
+  const change = () => (f.handlers.nodechange as unknown as (e: object) => void)({
+    nodeChanges: [{ type: 'PROPERTY_CHANGE', properties: ['componentProperties'] }],
+  });
+  const settle = () => new Promise(resolve => setTimeout(resolve, 100));
+  const send = (action: 'link' | 'locate' | 'unlink', requestId: number) => f.controller.receive({
+    type: 'flowchart-number-link', action, requestId, revision: f.state().revision,
+  });
+  await f.controller.start();
+  f.controller.receive({ type: 'ready' });
+  await tick();
+  f.select([mark.node, line]);
+  f.controller.receive({ type: 'annotation-link', action: 'link', requestId: 1, revision: f.state().revision });
+  await tick();
+  f.select([mark.node]);
+  assert.equal(f.state().numberAssociation, undefined);
+  f.select([number.node]);
+  assert.equal(f.state().numberAssociation?.status, 'waiting');
+  f.select([number.node, { id: 'mark-text', type: 'TEXT', parent: mark.node }]);
+  assert.equal(f.state().kind, 'annotation');
+  assert.equal(f.state().numberAssociation?.status, 'ready');
+  send('link', 2);
+  await tick();
+  assert.deepEqual(page.selection, [number.node]);
+  assert.equal(number.value, '03');
+  assert.equal(f.state().numberAssociation?.status, 'linked');
+  f.select([other.node, mark.node]);
+  assert.match(f.state().numberAssociation?.label ?? '', /已关联另一个/);
+  send('link', 3);
+  await tick();
+  assert.equal(other.value, '00');
+  assert.ok(f.messages.some(m => m.type === 'flowchart-number-link-result' && m.requestId === 3 && m.error));
+
+  f.controller.receive({ type: 'active-cards', cards: ['connector'] });
+  number.value = '';
+  change();
+  await settle();
+  assert.equal(mark.value, '03');
+  number.value = '04';
+  change();
+  await settle();
+  assert.equal(mark.value, '04');
+  assert.equal(line.text.characters, '04 · 正文');
+  mark.value = '05';
+  change();
+  await settle();
+  assert.equal(number.value, '05');
+
+  // A fresh controller reloads the stored baseline along with the instances.
+  mark.value = '06';
+  number.value = '07';
+  await new ConnectorController(f.api as unknown as PluginAPI).start();
+  assert.ok(f.api.ui.onmessage);
+  const receive = f.api.ui.onmessage as unknown as ConnectorController['receive'];
+  receive({ type: 'ready' });
+  await settle();
+  assert.equal(number.value, '06');
+  assert.equal(line.text.characters, '06 · 正文');
+  receive({ type: 'active-cards', cards: ['connector', 'flowchart'] });
+  f.select([number.node]);
+  receive({ type: 'flowchart-number-link', action: 'locate', requestId: 4, revision: f.state().revision });
+  await tick();
+  assert.deepEqual(page.selection, [mark.node]);
+  f.select([number.node]);
+  receive({ type: 'flowchart-number-link', action: 'unlink', requestId: 5, revision: f.state().revision });
+  await tick();
+  assert.equal(f.state().numberAssociation?.status, 'waiting');
+  number.value = '08';
+  change();
+  await settle();
+  assert.equal(mark.value, '06');
+  assert.equal(line.text.characters, '06 · 正文');
+});
+
 test('linking a number to an empty Connector restores the label background in the existing line color', async () => {
   const f = fixture();
   await f.controller.start();
@@ -666,4 +804,169 @@ test('linking a number to an empty Connector restores the label background in th
   await tick();
   assert.equal(line.text.characters, '3');
   assert.deepEqual(line.textBackground.fills, [{ type: 'SOLID', color }]);
+});
+
+test('panel drop ignores foreign drops and inserts Flowchart and Gesture items without triggering Auto connect', async () => {
+  const f = fixture();
+  let seq = 0;
+  const page = f.api.currentPage as any;
+  const processSource = f.nodes.get('foundation').children[0];
+  processSource.width = 160;
+  processSource.height = 80;
+  processSource.clone = () => ({
+    id: `drop-shape-${++seq}`, type: 'SHAPE_WITH_TEXT', name: '流程', width: 160, height: 80,
+    x: 0, y: 0, locked: false, removed: false,
+    rescale(factor: number) { this.width *= factor; this.height *= factor; },
+    resize(w: number, h: number) { this.width = w; this.height = h; },
+    remove() { this.removed = true; },
+  });
+  (f.api as any).importComponentByKeyAsync = async (key: string) => ({
+    key,
+    name: 'Tap',
+    createInstance: () => ({
+      id: `drop-gesture-${++seq}`, type: 'INSTANCE', name: 'Tap', width: 160, height: 160,
+      x: 0, y: 0, removed: false, rescale(factor: number) { this.width *= factor; this.height *= factor; },
+      remove() { this.removed = true; },
+    }),
+  });
+
+  await f.controller.start();
+  f.controller.receive({ type: 'ready' });
+  await tick();
+
+  const onDrop = f.handlers.drop as unknown as (event: DropEvent) => boolean;
+  assert.equal(onDrop({ node: page, x: 10, y: 10, absoluteX: 10, absoluteY: 10, items: [], files: [] } as any), true);
+  assert.equal(f.messages.filter(m => m.type === 'drop-start').length, 0);
+
+  const flowHandled = onDrop({
+    node: page, x: 300, y: 200, absoluteX: 300, absoluteY: 200, items: [], files: [],
+    dropMetadata: { source: 'ue-panel-drop', card: 'flowchart', kind: 'process', requestId: 11 },
+  } as any);
+  assert.equal(flowHandled, false);
+  await tick();
+  assert.ok(f.messages.some(m => m.type === 'drop-start' && m.card === 'flowchart' && m.requestId === 11));
+  assert.ok(f.messages.some(m => m.type === 'drop-result' && m.card === 'flowchart' && m.requestId === 11 && !m.error));
+  assert.equal(page.selection[0].id, 'drop-shape-1');
+
+  // Gesture card is collapsed by default -> drop rejected cleanly without inserting
+  const collapsedHandled = onDrop({
+    node: page, x: 400, y: 200, absoluteX: 400, absoluteY: 200, items: [], files: [],
+    dropMetadata: { source: 'ue-panel-drop', card: 'gesture', kind: 'gesture', gestureId: 'gesture-44103-509', requestId: 12 },
+  } as any);
+  assert.equal(collapsedHandled, false);
+  assert.ok(f.messages.some(m => m.type === 'drop-result' && m.card === 'gesture' && m.requestId === 12 && m.error));
+
+  // Expand Gesture card and drop with custom size
+  f.controller.receive({ type: 'active-cards', cards: ['connector', 'flowchart', 'gesture'] });
+  const gestureHandled = onDrop({
+    node: page, x: 500, y: 260, absoluteX: 500, absoluteY: 260, items: [], files: [],
+    dropMetadata: { source: 'ue-panel-drop', card: 'gesture', kind: 'gesture', gestureId: 'gesture-44103-509', size: 200, requestId: 13 },
+  } as any);
+  assert.equal(gestureHandled, false);
+  await tick();
+  assert.ok(f.messages.some(m => m.type === 'drop-result' && m.card === 'gesture' && m.requestId === 13 && !m.error));
+  assert.equal(page.selection[0].width, 200);
+  assert.equal(f.state().kind, 'gesture');
+});
+
+test('Auto connect defaults to off and still restores saved personal settings', async () => {
+  const fresh = fixture();
+  await fresh.controller.start();
+  fresh.controller.receive({ type: 'ready' });
+  const freshInit = fresh.messages.find(m => m.type === 'init');
+  assert.deepEqual(freshInit, { type: 'init', settings: { auto: false, colors: [] } });
+
+  const saved = fixture();
+  saved.stored.set('ue-settings-v1', { auto: true, colors: [{ color: '#123456', description: '个人色' }] });
+  await saved.controller.start();
+  saved.controller.receive({ type: 'ready' });
+  const savedInit = saved.messages.find(m => m.type === 'init');
+  assert.deepEqual(savedInit, { type: 'init', settings: { auto: true, colors: [{ color: '#123456', description: '个人色' }] } });
+});
+
+test('first-time pasted Foundation creates UE Kit Foundation and navigates to it; recovery and reopen keep current page', async () => {
+  const f = fixture();
+  const root = f.nodes.get('foundation');
+  const workPage: any = f.api.currentPage;
+  const navigated: any[] = [];
+  const zoomed: any[] = [];
+  let createdPages = 0;
+
+  f.api.root.setPluginData('ue-foundation-v1', '');
+  f.api.root.setPluginData('ue-resources-page-v1', '');
+  f.nodes.delete('resources');
+  f.api.root.children = [workPage];
+  workPage.children = [];
+  workPage.findAllWithCriteria = ({ types }: { types: string[] }) =>
+    types.includes('FRAME') ? workPage.children.filter((n: any) => n.type === 'FRAME') : [];
+  (f.api as any).createPage = () => {
+    const p: any = {
+      id: 'foundation-page-' + ++createdPages, type: 'PAGE', name: '', selection: [], children: [],
+      loadAsync: async () => {},
+      appendChild(child: any) {
+        if (child.parent?.children) child.parent.children = child.parent.children.filter((n: any) => n !== child);
+        this.children.push(child); child.parent = this;
+      },
+      findAllWithCriteria: ({ types }: { types: string[] }) =>
+        types.includes('FRAME') ? p.children.filter((n: any) => n.type === 'FRAME') : [],
+      on() {}, off() {},
+    };
+    f.nodes.set(p.id, p);
+    f.api.root.children.push(p);
+    return p;
+  };
+  (f.api as any).createText = () => {
+    const metadata = new Map<string, string>();
+    return { type: 'TEXT', getPluginData: (k: string) => metadata.get(k) ?? '', setPluginData: (k: string, v: string) => metadata.set(k, v) };
+  };
+  (f.api as any).setCurrentPageAsync = async (next: any) => {
+    f.api.currentPage = next;
+    navigated.push(next);
+    f.handlers.currentpagechange?.();
+  };
+  f.api.viewport.scrollAndZoomIntoView = (targets: any[]) => zoomed.push(targets);
+
+  await f.controller.start();
+  f.controller.receive({ type: 'ready' });
+  await tick();
+  assert.equal(navigated.length, 0);
+
+  // Enter Copy Foundation setup and paste Foundation onto work page
+  f.controller.receive({ type: 'foundation-watch' });
+  await tick();
+  root.parent = workPage;
+  workPage.children.push(root);
+  f.handlers.documentchange();
+  await new Promise(resolve => setTimeout(resolve, 180));
+
+  assert.equal(createdPages, 1);
+  assert.equal(root.parent.name, 'UE Kit Foundation');
+  assert.equal(navigated.length, 1);
+  assert.equal(f.api.currentPage, root.parent);
+  assert.deepEqual(zoomed, [[root]]);
+  assert.ok(f.messages.some(m => m.type === 'foundation' && m.state.status === 'ready'));
+
+  // Switch back to work page; reopening or re-pasting into an existing Foundation page does not jump pages
+  f.api.currentPage = workPage;
+  f.controller.receive({ type: 'ready' });
+  await tick();
+  assert.equal(navigated.length, 1);
+  assert.equal(f.api.currentPage, workPage);
+
+  // Delete Foundation frame only (keeping UE Kit Foundation page), then re-paste during recovery
+  const foundationPage = root.parent;
+  foundationPage.children = foundationPage.children.filter((n: any) => n !== root);
+  f.nodes.delete('foundation');
+  f.handlers.documentchange();
+  await new Promise(resolve => setTimeout(resolve, 180));
+
+  const replacement = { ...root, id: 'foundation-replacement', parent: workPage };
+  f.nodes.set(replacement.id, replacement);
+  workPage.children.push(replacement);
+  f.handlers.documentchange();
+  await new Promise(resolve => setTimeout(resolve, 180));
+
+  assert.equal(replacement.parent, foundationPage);
+  assert.equal(navigated.length, 1);
+  assert.equal(f.api.currentPage, workPage);
 });

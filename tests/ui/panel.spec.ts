@@ -39,6 +39,7 @@ async function boot(page: Page, auto = true) {
         w.requests.push(m);
         if (!w.deferResult) w.reply({ type: 'flowchart-result', requestId: m.requestId, node: { id: 'shape', type: 'SHAPE_WITH_TEXT', name: m.kind, parentId: 'page' } });
       }
+      if (m?.type === 'flowchart-number-link') w.requests.push(m);
     });
   }, { auto });
   await page.goto('http://127.0.0.1:4173');
@@ -76,6 +77,9 @@ test('360px design layout, exact endpoint assets, enabled/disabled controls', as
   await expect(page.getByRole('button', { name: '起点：圆点，首版固定样式' })).toHaveCSS('opacity', '0.35');
   await page.getByRole('button', { name: '不可撤回', exact: true }).focus();
   await expect(page.getByRole('tooltip', { name: '不可撤回', exact: true })).toBeVisible();
+  const activeSwatch = page.locator('.swatch[aria-pressed="true"]');
+  await activeSwatch.focus();
+  await expect(activeSwatch).toHaveCSS('outline-color', 'rgb(118, 86, 216)');
   const content = page.getByRole('textbox', { name: '内容', exact: true });
   await content.focus();
   await expect(content).toHaveCSS('outline-style', 'none');
@@ -101,7 +105,6 @@ test('Flowchart appears below Connector and restores its buttons after native in
   await boot(page);
   const first = await page.locator('.connector-card').boundingBox();
   expect(await page.locator('.flowchart-card').boundingBox()).toMatchObject({ width: 338, y: first!.y + first!.height + 10 });
-  await page.getByRole('button', { name: 'Flowchart', exact: true }).click();
   await page.getByRole('button', { name: '插入流程', exact: true }).click();
   await expect(page.getByRole('button', { name: '插入条件', exact: true })).toBeEnabled();
   await page.evaluate(() => { (window as any).deferResult = true; });
@@ -220,13 +223,12 @@ for (const control of ['插入流程', '设置 Foundation', 'Auto connect']) {
   test(`first use of ${control} opens Foundation setup without running a feature`, async ({ page }) => {
     await boot(page);
     await page.evaluate(() => (window as any).reply({ type: 'foundation', state: { status: 'missing' } }));
-    if (control === '插入流程') await page.getByRole('button', { name: 'Flowchart', exact: true }).click();
     if (control === 'Auto connect') await page.getByRole('switch').click();
     else await page.getByRole('button', { name: control, exact: true }).click();
     await expect(page.getByRole('main', { name: 'Foundation 初始化' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Copy Foundation', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: '文件需要设置一次Foundation即可使用' })).toBeVisible();
-    await expect(page.getByText('Copy Foundation -> 点击画板-> Cmd/Ctrl+V', { exact: true })).toBeVisible();
+    await expect(page.getByText('点击Copy foundation 按钮 -> 点击画板-> Cmd/Ctrl+V', { exact: true })).toBeVisible();
     await expect(page.getByText('Tutorial 内容待完善 · TODO', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Foundation 与 Tutorial 将自动收纳到独立资源页，不占用工作画布。', { exact: true })).toHaveCount(0);
     expect(await page.evaluate(() => (window as any).requests.length)).toBe(0);
@@ -392,7 +394,7 @@ test('Gesture busy state blocks concurrent actions and a matching failure releas
     w.reply({ type: 'gesture-result', requestId: w.requests.at(-1).requestId, error: '批量已撤回' });
   });
   await expect(page.getByRole('button', { name: '插入或替换双指旋转', exact: true })).toBeEnabled();
-  await expect(page.locator('.flowchart-card button[aria-label="插入流程"]')).toBeDisabled();
+  await expect(page.locator('.flowchart-card button[aria-label="插入流程"]')).toBeEnabled();
 });
 
 test('Gesture entry uses the same Foundation gate', async ({ page }) => {
@@ -407,10 +409,10 @@ test('Gesture entry uses the same Foundation gate', async ({ page }) => {
 
 test('annotation is the first Flowchart option, uses the source preview, and results never auto-connect', async ({ page }) => {
   await boot(page);
-  await page.getByRole('button', { name: 'Flowchart', exact: true }).click();
   const options = page.locator('.flowchart-options button');
-  await expect(options).toHaveCount(3);
+  await expect(options).toHaveCount(4);
   await expect(options.first()).toHaveAttribute('aria-label', '插入标注');
+  await expect(options.nth(1)).toHaveAttribute('aria-label', '插入数字编号');
   const image = options.first().locator('img');
   await expect(image).toHaveCSS('width', '40px');
   expect(await image.evaluate(node => (node as HTMLImageElement).naturalWidth)).toBe(120);
@@ -421,9 +423,33 @@ test('annotation is the first Flowchart option, uses the source preview, and res
   await page.screenshot({ path: 'test-results/annotation-panel.png', fullPage: true });
 });
 
+test('Flowchart shows Sync only for number selections and handles pending and linked states', async ({ page }) => {
+  await boot(page);
+  const card = page.locator('.flowchart-card');
+  const sync = card.getByRole('button', { name: 'Sync', exact: true });
+  await selected(page, { revision: 2, kind: 'annotation', ids: ['mark'], label: '选中标注' });
+  await expect(sync).toHaveCount(0);
+  await card.getByRole('button', { name: '插入数字编号' }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).requests[0]?.kind)).toBe('number');
+  await expect(card.getByRole('button', { name: '插入数字编号' })).toBeEnabled();
+  await selected(page, { revision: 101, kind: 'annotation', ids: ['number'], label: '选中数字编号', numberAssociation: { status: 'waiting', label: '请同时选中一个数字编号和一个标注' } });
+  await expect(sync).toBeDisabled();
+  await selected(page, { revision: 102, kind: 'annotation', ids: ['number', 'mark'], label: '选中数字编号', numberAssociation: { status: 'ready', label: '同步后使用标注编号 03' } });
+  await sync.click();
+  await expect(sync).toBeDisabled();
+  await expect.poll(() => page.evaluate(() => (window as any).requests[1])).toMatchObject({ type: 'flowchart-number-link', action: 'link', revision: 102 });
+  await page.evaluate(() => {
+    const w = window as any;
+    w.reply({ type: 'flowchart-number-link-result', revision: 102, requestId: w.requests[1].requestId });
+    w.reply({ type: 'selection', selection: { revision: 103, kind: 'annotation', ids: ['number'], label: '选中数字编号', numberAssociation: { status: 'linked', label: '已同步标注编号' } } });
+  });
+  await expect(card.getByRole('button', { name: '定位标注' })).toBeEnabled();
+  await expect(card.getByRole('button', { name: '解除关联' })).toBeEnabled();
+  await expect(sync).toHaveCount(0);
+});
+
 test('annotation blocks concurrent actions and ignores stale completion; failure releases controls', async ({ page }) => {
   await boot(page);
-  await page.getByRole('button', { name: 'Flowchart', exact: true }).click();
   await page.evaluate(() => { (window as any).deferResult = true; });
   await page.getByRole('button', { name: '插入标注', exact: true }).click();
   await expect(page.locator('.flowchart-card')).toHaveAttribute('aria-busy', 'true');
@@ -443,7 +469,6 @@ test('annotation blocks concurrent actions and ignores stale completion; failure
 
 test('annotation uses Foundation setup before sending an insert request', async ({ page }) => {
   await boot(page);
-  await page.getByRole('button', { name: 'Flowchart', exact: true }).click();
   await page.evaluate(() => (window as any).reply({ type: 'foundation', state: { status: 'missing' } }));
   await page.getByRole('button', { name: '插入标注', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Copy Foundation', exact: true })).toBeVisible();
@@ -551,4 +576,104 @@ test('number association follows focus and canvas selection without a separate t
   await page.mouse.move(350, 400);
   await page.screenshot({ path: 'test-results/annotation-link-panel.png' });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+});
+
+test('Auto connect stays active with three expanded cards and pending writes disable insertions', async ({ page }) => {
+  await boot(page);
+  await page.getByRole('button', { name: 'Gesture', exact: true }).click();
+  await expect(page.locator('.card-header[aria-expanded="true"]')).toHaveCount(3);
+  await page.evaluate(() => { (window as any).deferResult = true; });
+  await selected(page, { revision: 2, kind: 'pair', ids: ['a', 'b'], label: 'ready' });
+  await expect.poll(() => page.evaluate(() => (window as any).requests.filter((m: any) => m.type === 'apply').length)).toBe(1);
+  await expect(page.getByRole('button', { name: '插入流程' })).toBeDisabled();
+  await expect(page.locator('.gesture-option').first()).toBeDisabled();
+  await page.getByRole('button', { name: 'Flowchart', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Connector', exact: true })).toHaveAttribute('aria-expanded', 'true');
+  await page.evaluate(() => {
+    const w = window as any;
+    const request = w.requests.find((m: any) => m.type === 'apply');
+    w.reply({ type: 'result', requestId: request.requestId, revision: request.revision });
+  });
+  await expect(page.locator('.gesture-option').first()).toBeEnabled();
+});
+
+test('Flowchart and Gesture options post pluginDrop outside panel, ignore inside/Escape, and track drop busy state', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.pluginDrops = [];
+    window.addEventListener('message', event => {
+      if (event.data?.pluginDrop) w.pluginDrops.push(event.data.pluginDrop);
+    });
+  });
+  await boot(page);
+
+  const process = page.getByRole('button', { name: '插入流程', exact: true });
+  await expect(process).toHaveAttribute('draggable', 'true');
+  await process.dispatchEvent('dragend', { clientX: 20, clientY: 20 });
+  expect(await page.evaluate(() => (window as any).pluginDrops.length)).toBe(0);
+
+  await process.dispatchEvent('dragstart');
+  await page.keyboard.press('Escape');
+  await process.dispatchEvent('dragend', { clientX: 500, clientY: 200 });
+  expect(await page.evaluate(() => (window as any).pluginDrops.length)).toBe(0);
+
+  await process.dispatchEvent('dragstart');
+  await process.dispatchEvent('dragend', { clientX: 500, clientY: 200 });
+  await expect.poll(() => page.evaluate(() => (window as any).pluginDrops.length)).toBe(1);
+  const firstDrop = await page.evaluate(() => (window as any).pluginDrops[0]);
+  expect(firstDrop).toMatchObject({
+    clientX: 500,
+    clientY: 200,
+    items: [{ type: 'text/plain', data: '流程' }],
+    files: [],
+    dropMetadata: { source: 'ue-panel-drop', card: 'flowchart', kind: 'process' },
+  });
+
+  // drop-start engages pending busy state and drop-result releases it
+  await page.evaluate(requestId => (window as any).reply({ type: 'drop-start', card: 'flowchart', requestId }), firstDrop.dropMetadata.requestId);
+  await expect(process).toBeDisabled();
+  await page.evaluate(requestId => (window as any).reply({ type: 'drop-result', card: 'flowchart', requestId }), firstDrop.dropMetadata.requestId);
+  await expect(process).toBeEnabled();
+
+  // Gesture card drag with custom size and invalid-size block
+  await page.getByRole('button', { name: 'Gesture', exact: true }).click();
+  const sizeInput = page.getByRole('textbox', { name: 'Gesture 尺寸' });
+  const firstGesture = page.locator('.gesture-option').first();
+  await sizeInput.fill('0');
+  await expect(firstGesture).toBeDisabled();
+  await expect(firstGesture).toHaveAttribute('draggable', 'false');
+
+  await sizeInput.fill('240');
+  await expect(firstGesture).toBeEnabled();
+  await firstGesture.dispatchEvent('dragstart');
+  await firstGesture.dispatchEvent('dragend', { clientX: 600, clientY: 240 });
+  await expect.poll(() => page.evaluate(() => (window as any).pluginDrops.length)).toBe(2);
+  expect(await page.evaluate(() => (window as any).pluginDrops[1])).toMatchObject({
+    clientX: 600,
+    clientY: 240,
+    files: [],
+    dropMetadata: { source: 'ue-panel-drop', card: 'gesture', kind: 'gesture', size: 240 },
+  });
+});
+
+test('dragging a Flowchart option before Foundation is ready routes to Foundation setup', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.pluginDrops = [];
+    window.addEventListener('message', event => {
+      if (event.data?.pluginDrop) w.pluginDrops.push(event.data.pluginDrop);
+    });
+  });
+  await boot(page);
+  await page.evaluate(() => (window as any).reply({ type: 'foundation', state: { status: 'missing' } }));
+  await page.getByRole('button', { name: '插入流程', exact: true }).dispatchEvent('dragstart');
+  await expect(page.getByRole('button', { name: 'Copy Foundation' })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).pluginDrops.length)).toBe(0);
+});
+
+test('Auto connect switch defaults to off before init arrives', async ({ page }) => {
+  await page.goto('http://127.0.0.1:4173');
+  const toggle = page.getByRole('switch', { name: 'Auto connect' });
+  await expect(toggle).toBeDisabled();
+  await expect(toggle).not.toBeChecked();
 });

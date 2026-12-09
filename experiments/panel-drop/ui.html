@@ -1,0 +1,92 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+body { font: 12px Inter, sans-serif; padding: 16px; margin: 0; }
+section { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 24px; }
+button { width: 56px; min-height: 56px; border: 1px solid #ebe6f1; border-radius: 8px; background: #fbfbfb; cursor: grab; font: inherit; }
+label { display: flex; gap: 12px; align-items: center; }
+input { width: 80px; }
+output { display: block; overflow-wrap: anywhere; }
+</style>
+<p>将项目拖到画板内，释放点为项目中心。</p>
+<h2>Flowchart</h2><section id="flowchart"></section>
+<h2>Gesture</h2>
+<label>尺寸 <input id="size" type="number" min="1.6" value="160"></label>
+<section id="gesture"></section>
+<output id="result"></output>
+<script>
+const result = document.querySelector('#result');
+function add(container, label, payload) {
+  const button = document.createElement('button');
+  button.textContent = label;
+  button.draggable = true;
+  let cancelled = false;
+  let lastDrag = null;
+  button.addEventListener('keydown', event => { if (event.key === 'Escape') cancelled = true; });
+  button.addEventListener('dragstart', event => {
+    cancelled = false;
+    lastDrag = null;
+    const size = Number(document.querySelector('#size').value);
+    if (payload.kind === 'gesture' && (!Number.isFinite(size) || size < 1.6)) {
+      result.textContent = '尺寸至少为 1.6px。';
+      event.preventDefault();
+      return;
+    }
+    if (event.dataTransfer) {
+      event.dataTransfer.setData('text/plain', label);
+      event.dataTransfer.effectAllowed = 'copy';
+    }
+  });
+  button.addEventListener('drag', event => {
+    if (event.clientX !== 0 || event.clientY !== 0) {
+      lastDrag = { x: Math.round(event.clientX), y: Math.round(event.clientY) };
+    }
+  });
+  button.addEventListener('dragend', event => {
+    const inside = event.clientX >= 0 && event.clientX <= innerWidth && event.clientY >= 0 && event.clientY <= innerHeight;
+    if (cancelled || inside) {
+      result.textContent = `已忽略：dragend (${Math.round(event.clientX)}, ${Math.round(event.clientY)}), inside=${inside}, cancelled=${cancelled}`;
+      return;
+    }
+    const size = Number(document.querySelector('#size').value);
+    if (payload.kind === 'gesture' && (!Number.isFinite(size) || size < 1.6)) {
+      result.textContent = '尺寸至少为 1.6px。';
+      return;
+    }
+    const dropMetadata = {
+      source: 'ue-panel-drop',
+      ...payload,
+      size,
+      debug: {
+        clientX: Math.round(event.clientX),
+        clientY: Math.round(event.clientY),
+        lastDrag,
+        dpr: window.devicePixelRatio,
+        dropEffect: event.dataTransfer?.dropEffect ?? 'none',
+      },
+    };
+    result.textContent = `已发送 pluginDrop (${Math.round(event.clientX)}, ${Math.round(event.clientY)})，等待 Figma drop...`;
+    parent.postMessage({ pluginDrop: {
+      clientX: event.clientX,
+      clientY: event.clientY,
+      items: [{ type: 'text/plain', data: label }],
+      files: [],
+      dropMetadata,
+    } }, '*');
+  });
+  container.append(button);
+}
+for (const [kind, label] of [['annotation', '标注'], ['process', '流程'], ['condition', '条件']]) {
+  add(document.querySelector('#flowchart'), label, { kind });
+}
+onmessage = event => {
+  const message = event.data.pluginMessage;
+  if (message?.type === 'catalog') {
+    document.querySelector('#gesture').replaceChildren();
+    for (const item of message.gestures) add(document.querySelector('#gesture'), item.name, { kind: 'gesture', gestureId: item.id });
+  }
+  if (message?.type === 'result') result.textContent = JSON.stringify(message);
+  if (message?.type === 'status') result.textContent = message.message;
+};
+parent.postMessage({ pluginMessage: { type: 'ready' } }, '*');
+</script>

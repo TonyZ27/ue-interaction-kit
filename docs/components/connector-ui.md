@@ -3,7 +3,7 @@
 - `App`：Flow 场景、统一 Foundation 前置检查和 IPC 状态。选择变化丢弃手动草稿；自动更新保留正在输入的新内容，成功回执推进保存基线。
 - `ColorPalette`：四个固定预设（含条件色）与最多三个个人颜色；管理色板只保存设置，不写画布。Tooltip 支持悬停与键盘聚焦。
 - `EndpointPreview`：复用原稿的两个固定端点及下拉图标。首版禁用，不提供样式选择。
-- `FlowchartCard`：Connector 下方的标注、流程、条件三个插入选项。独立处理插入忙碌与错误状态，使用源标注 SVG 和原稿条件 SVG；不编辑源图层的文字或样式。
+- `FlowchartCard`：Connector 下方依次提供标注、数字编号、流程、条件。数字编号选区显示 Sync、定位或解除关联，复用 Connector 编号关联区样式和 Flowchart 的忙碌状态。
 
 未引入通用组件库。三张 Flow 卡片复用同一 CSS 规则和 tokens；输入和按钮保持本场景样式。静态 SVG 保留原始尺寸，动态色板由颜色数据渲染。
 
@@ -45,11 +45,11 @@
 - Card 等待本次展开过渡完成，再将 Flowchart 底部滚动到面板顶部 16px；通过 DOM 的动画完成信号处理，不写死延迟。快速收起或卸载取消待执行定位。仅用户展开触发，不抢焦点，尺寸输入和 IPC 回执不触发定位；reduced motion 使用即时滚动。
 - 所有 39 项仍保持五列。列表高于面板时继续使用面板滚动，不新增内部滚动区或窗口自动扩高。
 
-## Handoff Notes 与卡片互斥
+## Handoff Notes 与卡片展开
 
 - `src/ui/HandoffNotesCard.tsx` 管理 Type、版本、说明和 Href 草稿，保留 IME；有效目标（所选图层或单个已有 Note）、版本及启用后的有效链接齐全才允许提交。Href 非空无效时在 `onBlur` 触发 Toast 提示，不在面板内展示报错。
 - `src/notes.ts` 保存类型、尺寸阈值、组件 key 和输入校验；`src/plugin/notes.ts` 捕获组合边界、共同父级或单个已有 Note 实例；`note-component.ts` 创建、读取并原地更新远程实例（保留位置与尺寸，更新时临时解锁并恢复锁定），不修改源组件。
-- `active-card` IPC 立即切换运行端卡片会话；所有画布写入在异步准备后检查会话，切走再返回也取消旧请求并发送匹配回执。Connector 自动行为仅在该卡片展开时运行，不改个人 Auto connect 设置。
+- `active-cards` IPC 同步展开集合。Connector、Flowchart、Gesture 可同时展开，Handoff Notes 单独展开。画布写入检查各卡片会话和目标，收起再打开也会取消旧请求并发送匹配回执。Connector 展开且启用 Auto connect 时按当前选择自动运行。
 - `note-selection` 提供当前 revision 的目标合法性、`mode: 'add' | 'update'` 及单个 Note 的回填草稿；`insert-note` / `update-note` 带 requestId、revision、draft；`note-result` 匹配请求后释放忙碌态，过期选择的错误不覆盖新目标，有效错误通过 Toast 提示。操作完成后保持原选择。
 - 普通插件可行性及重开证据见 `experiments/handoff-notes/user-inspection-result.json`，用户已确认来自重开检查。原实验转为复用 src 中相同实现，保留独立 manifest。
 

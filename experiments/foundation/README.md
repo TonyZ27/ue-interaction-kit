@@ -132,3 +132,9 @@ node experiments/team-library/build.mjs
 ## 主插件接入授权（2026-11-13）
 
 用户确认上述剩余手测通过，并明确授权接入主插件；同时新增统一首次使用引导、粘贴后移入专用资源页、Tutorial 待办及 Foundation 丢失时全局 toast / 重入引导要求。主插件已移除 Kit 固定源 ID。独立实验保留，新增主插件归档与恢复流程需要另行手测，见 `docs/manual-verification.md`。
+
+## 2026-11-20 Copy Foundation payload replacement
+
+The plugin copy payload now comes from Kit node `205:5528`, named `UE Kit · Foundation & Tutorial`, captured through the existing local clipboard receiver. It contains the complete tutorial and native example nodes. The main runtime recognizes its uniquely named native Process/Condition shapes and the first empty-label Connector example, and archives the complete Frame. Connector creation removes other layers only from its cloned example container. Legacy Foundation v1 remains supported.
+
+The source payload replaces the previous `63:2458` capture. Earlier byte counts, hashes and acceptance evidence above describe that older capture. Tests and native acceptance were skipped at the user's request for this replacement.

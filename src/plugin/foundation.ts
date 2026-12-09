@@ -1,4 +1,5 @@
 export const foundationName = 'UE Interaction Kit · Foundation v1';
+export const foundationTutorialName = 'UE Kit · Foundation & Tutorial';
 const cacheKey = 'ue-foundation-v1';
 export class FoundationError extends Error {
   constructor(public code: string, message: string) { super(message); }
@@ -6,7 +7,17 @@ export class FoundationError extends Error {
 
 export function validateFoundation(root: BaseNode) {
   const invalid = () => new FoundationError('INVALID', 'Foundation 模板不完整或版本不兼容。请删除损坏的旧模板，重新粘贴完整 Foundation。');
-  if (root.type !== 'FRAME' || root.name !== foundationName) throw invalid();
+  if (root.type !== 'FRAME') throw invalid();
+  if (root.name === foundationTutorialName) {
+    const shapes = root.findAllWithCriteria({ types: ['SHAPE_WITH_TEXT'] });
+    const processes = shapes.filter(node => node.name === 'ue-kit:process:v1');
+    const conditions = shapes.filter(node => node.name === 'ue-kit:condition:v1');
+    const connector = root.findAllWithCriteria({ types: ['CONNECTOR'] })
+      .find(node => node.name === 'Connector line' && !node.text.characters && node.parent?.type === 'FRAME');
+    if (processes.length !== 1 || conditions.length !== 1 || !connector || connector.parent?.type !== 'FRAME') throw invalid();
+    return { root, process: processes[0], condition: conditions[0], carrier: connector.parent, connector };
+  }
+  if (root.name !== foundationName) throw invalid();
   const one = (name: string) => {
     const matches = root.children.filter(n => n.name === name);
     if (matches.length !== 1) throw invalid();
@@ -38,7 +49,7 @@ export async function findFoundation(api: PluginAPI) {
   const cached = cachedId ? await api.getNodeByIdAsync(cachedId) : null;
   if (api.currentPage.id !== page.id) throw new FoundationError('STALE', '页面已切换，请重新检查。');
   const candidates: BaseNode[] = page.findAllWithCriteria({ types: ['FRAME'] })
-    .filter(n => n.name.startsWith('UE Interaction Kit · Foundation'));
+    .filter(n => (n.name.startsWith('UE Interaction Kit · Foundation') || n.name === foundationTutorialName));
   if (cached && !cached.removed) candidates.push(cached);
   else {
     // First use (or a deleted cache): discover once across the file, without
@@ -47,7 +58,7 @@ export async function findFoundation(api: PluginAPI) {
       if (other.id === page.id) continue;
       await other.loadAsync();
       if (api.currentPage.id !== page.id) throw new FoundationError('STALE', '页面已切换，请重新检查。');
-      candidates.push(...other.findAllWithCriteria({ types: ['FRAME'] }).filter(n => n.name.startsWith('UE Interaction Kit · Foundation')));
+      candidates.push(...other.findAllWithCriteria({ types: ['FRAME'] }).filter(n => (n.name.startsWith('UE Interaction Kit · Foundation') || n.name === foundationTutorialName)));
     }
   }
   const foundation = chooseFoundation(candidates);
@@ -58,18 +69,21 @@ export async function findFoundation(api: PluginAPI) {
 
 const resourceKey = 'ue-resources-page-v1';
 const tutorialKey = 'ue-tutorial-v1';
-export const resourcePageName = 'UE Kit · Resources';
+export const resourcePageName = 'UE Kit Foundation';
 
-// Only the validated Foundation is moved; the user's current page stays active.
-export async function archiveFoundation(api: PluginAPI, foundation: Foundation) {
+// Moves the validated Foundation into the dedicated Foundation page; callers decide whether to navigate.
+export async function archiveFoundation(api: PluginAPI, foundation: Foundation): Promise<{ page: PageNode; created: boolean }> {
   const page = api.currentPage;
   const resourceId = api.root.getPluginData(resourceKey);
   const cached = resourceId ? await api.getNodeByIdAsync(resourceId) : null;
   const resource = cached?.type === 'PAGE' ? cached : undefined;
   if (resource) await resource.loadAsync();
   if (api.currentPage.id !== page.id) throw new FoundationError('STALE', '页面已切换，请重新检查。');
-  if (resource && foundation.root.parent?.id === resource.id && resource.children.some(n => n.getPluginData(tutorialKey) === 'v1')) return;
-  await api.loadFontAsync({ family: 'Inter', style: 'Regular' });
+  if (resource && foundation.root.parent?.id === resource.id && resource.children.some(n => n.getPluginData(tutorialKey) === 'v1')) {
+    return { page: resource, created: false };
+  }
+  const completeTutorial = foundation.root.name === foundationTutorialName;
+  if (!completeTutorial) await api.loadFontAsync({ family: 'Inter', style: 'Regular' });
   if (api.currentPage.id !== page.id || foundation.root.removed) throw new FoundationError('STALE', '页面或 Foundation 已变化，请重新检查。');
   validateFoundation(foundation.root);
   const destination = resource ?? api.createPage();
@@ -86,7 +100,8 @@ export async function archiveFoundation(api: PluginAPI, foundation: Foundation) 
       root.x = 0; root.y = 200;
     } finally { root.locked = locked; }
   }
-  if (!destination.children.some(n => n.getPluginData(tutorialKey) === 'v1')) {
+  if (completeTutorial) root.setPluginData(tutorialKey, 'v1');
+  if (!completeTutorial && !destination.children.some(n => n.getPluginData(tutorialKey) === 'v1')) {
     const tutorial = api.createText();
     destination.appendChild(tutorial);
     tutorial.name = 'UE Kit · Tutorial · TODO';
@@ -97,4 +112,5 @@ export async function archiveFoundation(api: PluginAPI, foundation: Foundation) 
     tutorial.setPluginData(tutorialKey, 'v1');
   }
   api.commitUndo();
+  return { page: destination, created: !resource };
 }

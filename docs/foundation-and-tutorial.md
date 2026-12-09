@@ -4,7 +4,7 @@
 
 ## 给 Figma Agent 的制作说明
 
-在 `UE Kit · Resources` 页创建一份独立、可编辑的教程草稿，放在现有 Foundation 旁边。下方「教程正文」是上板文案，各节的「配图」是制作说明。保留英文面板名称和按钮名，方便设计师对照操作。
+在 `UE Kit Foundation` 页创建一份独立、可编辑的教程草稿，放在现有 Foundation 旁边。下方「教程正文」是上板文案，各节的「配图」是制作说明。保留英文面板名称和按钮名，方便设计师对照操作。
 
 参考 Lazy Flow 的双栏布局。左边写怎么做，右边展示选中什么、点哪里、画布上会出现什么。优先使用 Kit 中已有的面板卡片、图标和组件。示例可沿用一条主线：从设置页进入确认页，在确认按钮旁标出点击手势，最后给两张画面加一条版本说明。[Lazy Flow 参考](https://www.figma.com/design/CCyBxZhUwZ8zSEUoG7TBMt/UE-Interaction-Kit?node-id=44-11681) · [Kit 教程草稿](https://www.figma.com/design/CCyBxZhUwZ8zSEUoG7TBMt/UE-Interaction-Kit?node-id=128-2098)
 
@@ -18,7 +18,7 @@
 2. 点击画布，按 **Cmd + V**（Mac）或 **Ctrl + V**（Windows）。
 3. 插件自动返回功能面板。重新选中刚才要操作的图层，就可以开始了。
 
-模板会自动移到 `UE Kit · Resources`，你可以留在当前工作页。请保留该页的 Foundation 模板。如果插件提示模板缺失或失效，按提示重新复制并粘贴。
+首次粘贴后模板会自动移到 `UE Kit Foundation` 并自动跳转至该页，方便查看 Foundation 与教程。请保留该页的 Foundation 模板。如果插件提示模板缺失或失效，按提示重新复制并粘贴。
 
 插件打开时默认展开 **Connector**。点卡片标题可切换功能，展开另一张卡片时，原卡片会收起，已输入的草稿会保留。Connector 收起时，自动连线会暂停。
 

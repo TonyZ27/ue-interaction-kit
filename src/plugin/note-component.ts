@@ -9,15 +9,51 @@ function validateNoteDraft(draft: NoteDraft) {
   return type;
 }
 
-async function loadNoteFonts(api: PluginAPI, root: ComponentNode | InstanceNode) {
-  const fonts = new Map<string, FontName>();
-  for (const text of root.findAllWithCriteria({ types: ['TEXT'] })) {
-    for (const segment of text.getStyledTextSegments(['fontName'])) fonts.set(JSON.stringify(segment.fontName), segment.fontName);
-  }
-  await Promise.all([...fonts.values()].map(font => api.loadFontAsync(font)));
+const fontKey = (font: FontName) => JSON.stringify(font);
+const normalizeStyle = (style: string) => style.toLowerCase().replace(/[ -]/g, '');
+const weightOrder = ['thin', 'extralight', 'light', 'regular', 'medium', 'semibold', 'bold', 'extrabold', 'black'];
+const weight = (style: string) => {
+  const index = weightOrder.indexOf(normalizeStyle(style));
+  return index === -1 ? 3 : index;
+};
+
+function noteTextFonts(api: PluginAPI, text: TextNode): FontName[] {
+  if (text.fontName && text.fontName !== api.mixed) return [text.fontName];
+  return text.getStyledTextSegments(['fontName']).map(segment => segment.fontName);
 }
 
-function findNoteFields(instance: InstanceNode) {
+async function loadNoteFonts(api: PluginAPI, root: ComponentNode | InstanceNode) {
+  const { title, content, version, link } = findNoteFields(root);
+  const fonts = new Map([title, content, version, link].flatMap(text => noteTextFonts(api, text).map(font => [fontKey(font), font])));
+  const replacements = new Map<string, FontName>();
+  let available: Font[] | undefined;
+  for (const [key, font] of fonts) {
+    try {
+      await api.loadFontAsync(font);
+    } catch {
+      available ??= await api.listAvailableFontsAsync();
+      const candidates = available.map(entry => entry.fontName).filter(item =>
+        fontKey(item) !== key,
+      );
+      const familyRank = (item: FontName) => item.family === font.family && /^Noto Sans(?: |$)/i.test(item.family) ? 0 :
+        /^Noto Sans(?: (?:CJK )?SC)?$/i.test(item.family) ? 1 : /^Noto Sans /i.test(item.family) ? 2 : ['Inter', 'Arial', 'Roboto'].includes(item.family) ? 3 : 4;
+      candidates.sort((a, b) => familyRank(a) - familyRank(b) ||
+        Number(/italic|oblique/i.test(a.style)) - Number(/italic|oblique/i.test(b.style)) ||
+        Math.abs(weight(a.style) - weight(font.style)) - Math.abs(weight(b.style) - weight(font.style)));
+      for (const candidate of candidates) {
+        try {
+          await api.loadFontAsync(candidate);
+          replacements.set(key, candidate);
+          break;
+        } catch { /* Try the next available family or style. */ }
+      }
+      if (!replacements.has(key)) throw new Error('没有可用的 Note 字体，请在 Figma 中启用 Noto Sans 或 Inter 后重试。');
+    }
+  }
+  return replacements;
+}
+
+function findNoteFields(instance: ComponentNode | InstanceNode) {
   const texts = instance.findAllWithCriteria({ types: ['TEXT'] });
   const textNamed = (name: string) => {
     const matches = texts.filter(text => text.name === name);
@@ -29,7 +65,7 @@ function findNoteFields(instance: InstanceNode) {
   return { title: textNamed('title'), content: textNamed('content'), version: textNamed('Ver.'), link, linkFrame: link.parent };
 }
 
-function applyNoteDraft(instance: InstanceNode, draft: NoteDraft) {
+function applyNoteDraft(api: PluginAPI, instance: InstanceNode, draft: NoteDraft, replacements: ReadonlyMap<string, FontName>) {
   const type = validateNoteDraft(draft);
   const color = { r: parseInt(type.color.slice(1, 3), 16) / 255, g: parseInt(type.color.slice(3, 5), 16) / 255, b: parseInt(type.color.slice(5, 7), 16) / 255 };
   const theme = (paints: readonly Paint[] | PluginAPI['mixed']): Paint[] | undefined => {
@@ -41,6 +77,12 @@ function applyNoteDraft(instance: InstanceNode, draft: NoteDraft) {
     });
   };
   const { title, content, version, link, linkFrame } = findNoteFields(instance);
+  for (const text of [title, content, version, link]) {
+    const fonts = noteTextFonts(api, text);
+    const missing = fonts.find(font => replacements.has(fontKey(font)));
+    // A whole-field font override can replace a missing font before editing characters.
+    if (missing) text.fontName = replacements.get(fontKey(missing))!;
+  }
   title.characters = type.label;
   content.characters = draft.content;
   content.visible = Boolean(draft.content);
@@ -74,7 +116,7 @@ export async function createNote(api: PluginAPI, parent: PageNode | FrameNode | 
   const component = await api.importComponentByKeyAsync(noteComponentKeys[size]);
   assertCurrent();
   if (component.key !== noteComponentKeys[size]) throw new Error('Note 组件身份不匹配。');
-  await loadNoteFonts(api, component);
+  const replacements = await loadNoteFonts(api, component);
   assertCurrent();
 
   let instance: InstanceNode | undefined;
@@ -83,7 +125,7 @@ export async function createNote(api: PluginAPI, parent: PageNode | FrameNode | 
     instance = component.createInstance();
     parent.appendChild(instance);
     if (parent.type === 'FRAME' && parent.layoutMode !== 'NONE') instance.layoutPositioning = 'ABSOLUTE';
-    applyNoteDraft(instance, draft);
+    applyNoteDraft(api, instance, draft, replacements);
     instance.resize(bounds.width, bounds.height);
     if (bounds.transform) instance.relativeTransform = bounds.transform;
     else { instance.x = bounds.x; instance.y = bounds.y; }
@@ -99,13 +141,13 @@ export async function createNote(api: PluginAPI, parent: PageNode | FrameNode | 
 export async function updateNoteInstance(api: PluginAPI, instance: InstanceNode, draft: NoteDraft, assertCurrent: () => void) {
   validateNoteDraft(draft);
   assertCurrent();
-  await loadNoteFonts(api, instance);
+  const replacements = await loadNoteFonts(api, instance);
   assertCurrent();
   const wasLocked = instance.locked;
   api.commitUndo();
   try {
     if (wasLocked) instance.locked = false;
-    applyNoteDraft(instance, draft);
+    applyNoteDraft(api, instance, draft, replacements);
   } finally {
     if (!instance.removed) instance.locked = wasLocked;
   }

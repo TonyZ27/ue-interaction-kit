@@ -1,3 +1,4 @@
+import { foundationName, foundationTutorialName, resourcePageName } from './foundation';
 import { createNote, readNoteDraft, updateNoteInstance, type NoteBounds } from './note-component';
 import { noteComponentKeys, noteSize, type NoteDraft } from '../notes';
 
@@ -14,7 +15,7 @@ const isComponentBoundary = (node: BaseNode) => ['INSTANCE', 'COMPONENT', 'COMPO
 
 function writable(node: BaseNode, resourceId: string, mode: 'add-target' | 'destination' | 'update-note') {
   for (const current of [node, ...ancestors(node)]) {
-    if (current.type === 'PAGE' && current.name === 'UE Kit · Resources' || current.id === resourceId || current.name === 'UE Interaction Kit · Foundation v1') throw new Error(mode === 'update-note' ? '请选择工作 Note，不操作资源模板。' : '请选择工作图层，不操作资源模板。');
+    if (current.type === 'PAGE' && (current.name === resourcePageName || current.name === 'UE Kit · Resources') || current.id === resourceId || (current.name === foundationName || current.name === foundationTutorialName)) throw new Error(mode === 'update-note' ? '请选择工作 Note，不操作资源模板。' : '请选择工作图层，不操作资源模板。');
     if (mode === 'update-note' && current === node) continue;
     if ('locked' in current && current.locked) throw new Error('选中图层或其容器已锁定，请先解锁。');
     if (mode !== 'add-target' && isComponentBoundary(current)) throw new Error(mode === 'update-note' ? '请选择嵌套组件外的 Note。' : '无法在组件内部添加 Note。');

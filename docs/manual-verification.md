@@ -5,7 +5,7 @@
 1. 在[专用消费者文件](https://www.figma.com/design/CLRj2qn0CX48vG5kUnrXvN)中测试，Library 保持只读。无需再次运行实验插件。
 2. 导入项目**根目录**的 `manifest.json`，运行 **UE Interaction Kit**。不要选择 `experiments/native-connector/manifest.json`。
 3. 在原稿旁的空白处新建两个普通 Frame，命名 A、B。可先用之前的测试 Frame，但若已经有连线，预期会选中旧线而非创建新线。
-4. 开始时取消所有画布选择。首开自动模式默认开启；如果此前关闭过，手动打开开关。
+4. 开始时取消所有画布选择。首开自动模式默认关闭；验证下方自动模式流程前，手动打开 Auto connect 开关。
 
 ## 优先验证的完整流程
 
@@ -58,9 +58,9 @@
 
 ## Foundation 主插件接入验收
 
-1. 关闭旧主插件，运行根目录 manifest 的 **UE Interaction Kit**。已存在的有效 Foundation 应自动归档至新建的 `UE Kit · Resources`，当前工作页面不切换；资源页内有原生模板和 `UE Kit · Tutorial · TODO` 占位。Library 不改变。
+1. 关闭旧主插件，运行根目录 manifest 的 **UE Interaction Kit**。已存在的有效 Foundation 应自动归档至新建的 `UE Kit Foundation`（旧文件已初始化的 `UE Kit · Resources` 继续复用），启动时当前工作页面不切换；Library 不改变。
 2. 为验证首次使用，可仅在专用测试文件删除测试 Foundation。任意点击 Connector 功能、Flowchart 或开关，应进入 Copy Foundation 页，不创建工作节点；已有初始化记录的文件还应显示一次全局 toast。用未初始化的文件首次打开时，不要求先提示误删 toast。
-3. 初始化页应显示“文件需要设置一次Foundation即可使用”和“Copy Foundation -> 点击画板-> Cmd/Ctrl+V”，无资源页说明、Tutorial TODO 或手动重新检查按钮。点击 Copy Foundation，应在 Figma 全局 toast 显示复制成功提示，面板内不新增提示；复制失败同样通过全局 toast 提示。点击工作画布按 Cmd/Ctrl+V。应自动检查并移动至资源页，不遗留 Foundation 在工作画布，正常粘贴归档过程不得弹出“Foundation 已丢失或失效”错误 toast；已有资源页和教程应复用。应自动返回功能面板，不应自动重放旧连接或清空已有标签，重新选中目标后操作。
+3. 初始化页应显示“文件需要设置一次Foundation即可使用”和“点击Copy foundation 按钮 -> 点击画板-> Cmd/Ctrl+V”，无资源页说明、Tutorial TODO 或手动重新检查按钮。点击 Copy Foundation，应在 Figma 全局 toast 显示复制成功提示，面板内不新增提示；复制失败同样通过全局 toast 提示。点击工作画布按 Cmd/Ctrl+V。应自动检查并移动至 `UE Kit Foundation`，不遗留 Foundation 在工作画布，正常粘贴归档过程不得弹出“Foundation 已丢失或失效”错误 toast；首次创建 `UE Kit Foundation` 页后应自动跳转至该页并定位 Foundation 内容，已有资源页复用的恢复粘贴不强制切页。应自动返回功能面板，不应自动重放旧连接或清空已有标签，切回工作页重新选中目标后操作。
 4. 从资源页之外的另一个页面创建 Connector、流程与条件；保留原生类型，Connector 端点绑定及 Medium 样式正常。工作页不应出现空 carrier。
 5. 保持插件打开，仅删除测试 Foundation 或其一个模板。应弹出一次全局 toast、跳回 Copy Foundation 页并阻止新操作；重复检查不应不断弹 toast。已有输出保留。重新复制粘贴，完成后重新选择目标可继续使用。
 6. 关闭插件后删除 Foundation，再重开；同样进入恢复页并提示。删除整个测试资源页后重新初始化，应重建专用页。不要删除 Library 或 Kit 原稿。
@@ -102,7 +102,7 @@
 
 ## 卡片样式与折叠（2026-11-16）
 
-1. 重开根目录主插件：仅 Connector 展开，Flowchart/Gesture/Handoff Notes 收起；背景 #FBFBFB、圆角 20px，展开 Header 与内容分开，Auto connect 启用为绿色。
+1. 重开根目录主插件：Connector 和 Flowchart 展开，Gesture/Handoff Notes 收起；背景 #FBFBFB、圆角 20px，展开 Header 与内容分开，Auto connect 启用为绿色。
 2. 鼠标和 Enter/Space 分别切换四卡：高度与内容透明度、箭头方向同步过渡；展开一张时其余自动收起并停用。折叠前输入草稿，展开后保留；折叠时 Tab 不进入隐藏内容。收起 Connector 停止自动连接，但保留 Auto connect 已保存设置。
 3. 四张卡片展开与收起内边距均为 16px；Gesture 展开后每行五个 56×56 选项（间距 6px），无横向溢出。系统减少动态效果时不执行过渡。
 4. 上述为待普通插件目视验收项，浏览器验证不代表本机 Figma iframe 已实测。
@@ -113,7 +113,7 @@
 
 ## 标注主插件验收
 
-1. 根目录主插件 Flowchart 中依次为标注、流程、条件；标注预览为源组件图形。未初始化文件点击标注仍进入 Foundation 引导。
+1. 根目录主插件 Flowchart 中依次为标注、数字编号、流程、条件；标注预览为源组件图形。未初始化文件点击标注仍进入 Foundation 引导。
 2. 零选中插入标注，应在视口中心；选中嵌套目标时，标注右下角 `(120,120)` 对齐目标图层局部原点 `(0,0)`，父级为最外层 Frame 或 Section。直接选中最外层容器时插入其中，两种容器都没有时放 Page。验证 Frame 在 Section 内时，标注落在 Section。
 3. 选中已生成标注或 Gesture 再点标注，每次新增，原实例不变；多选逐个新增并选中全部结果。Auto connect 开启时不得因结果选择额外连线。
 4. Auto layout 使用 absolute，原内容与 Clip content 不变；检查旋转容器位置和裁剪、人工撤销及保存重开。导入期间切换选区/页面不能写错目标；错误全局提示且按钮恢复。
@@ -133,13 +133,13 @@
 
 2026-11-16，用户确认已验证上述 Gesture 尺寸修改与展开定位，两项功能表现均无问题，可验收。记录为用户实测通过；其余章节的历史待验收项保留各自状态。
 
-## Handoff Notes 与互斥卡片（2026-11-16）
+## Handoff Notes 与卡片展开
 
 普通实验插件已通过用户确认的重开 Inspect：七个远程实例、三种尺寸、五种类型、16% 背景、锁定、文字与链接，以及 Auto layout／旋转父级均保留。证据为 `experiments/handoff-notes/user-inspection-result.json`；未获得原始 Run 的 checks，不能据此宣称原生过期请求、Undo 或实际点击链接也已验收。
 
 主面板已接入，以下为待实际 Figma 验收清单，自动测试不能替代：
 
-1. 重开根 manifest 插件，只有 Connector 展开。依次展开其他卡片，保证仅一张活动；可以全部收起，隐藏控件不能 Tab 聚焦。
+1. 重开根 manifest 插件，Connector 和 Flowchart 默认展开。展开 Gesture，确认三张同时展开。选中两个可连线图层，确认 Auto connect 仍生效；等待期间其他画布操作禁用。打开 Notes 后前三张收起，可以全部收起，隐藏控件不能 Tab 聚焦。
 2. Auto connect 保持 on，打开 Handoff Notes 后混合选择 Frame、文字或图形，不应连线或改选 Connector。填写版本可添加一个最高层、锁定、包围组合边界的 Note，原图层不变。选中组件内图层时，检查 Note 是否放在组件外；水平／垂直线也可作为目标。
 3. 组合宽度 2560/2561/7679/7680 分别得到 Small/Medium/Medium/Large，总宽高外扩 200/400/400/800，居中；嵌套、旋转、Auto layout 采用同一规则。
 4. 版本必填且仅数字段／小数点；说明可空；Href 默认 off，开启必须有效 http(s)；五种 Type 颜色和 16% 背景正确。点击链接、极长文字及极小 Frames 的排版需实际检查。
@@ -156,3 +156,26 @@
 2. 选中标注并 Shift 追加一条已有连线（也试选中标注内部编号文字），确认不会自动创建新线。关联后仅选中原连线，编号只读，正文、颜色、端点不变。
 3. 点击「定位标注」，在 Figma 右侧改号；确认原生连线同步。验证连续改号及 Undo / Redo，记录操作次数和两处编号。切到其他卡片改号时不写入，回到 Connector 后收敛到最新值。
 4. 关闭重开，确认仍可定位关联标注；尝试把同一个标注绑定到第二条线，应被拒绝。删除测试标注后，连线显示关联失效，可解除；解除保留最后编号并恢复手动编辑。
+
+## 文字与拖放补充验收（2026-11-18）
+
+- 在缺少源 Noto Sans SemiBold 的 Figma 环境新建和更新旧 Note，检查字体回退、中文、链接、锁定、保存重开和源组件。
+- 新建空 Connector，使用面板添加文字、换色，再清空并重新填入。检查非空标签同色背景与空标签无背景。
+- 拖放独立实验（[panel-drop](../experiments/panel-drop/README.md)）已由用户在 macOS Figma 桌面端确认通过并接入主插件，主插件端到端验收项：
+  1. 在根目录主插件中点击与拖放 Flowchart（标注、流程、条件）及 Gesture（默认 160 及自定义尺寸如 240）到空白页、普通 Frame、横/纵向 Auto Layout Frame 与旋转 Frame，核对流程与条件 `SHAPE_WITH_TEXT` 均为源模板 3 倍尺寸与 3 倍字号（Foundation 源模板保持原尺寸不变）、拖放以释放点为中心插入、不改变当前选区原逻辑、不扰动 Auto Layout 兄弟图层，且 Auto connect 开启时不额外生成连线。
+  2. 核对未初始化文件拖动时进入 Foundation 引导、拖到面板内或按 Escape 取消不创建节点、拖到锁定容器/组件内部/资源模板弹出错误 toast 且不遗留空载体、撤销与保存重开正常。
+
+本次 2026-11-19 自动检查结果：逻辑回归 97 项及 native Connector probe 8 项通过；本次涉及的主面板与卡片 UI 39 项、拖放 UI 1 项通过；typecheck、主构建、拖放实验类型检查与构建通过。全 UI 首轮 46/47，通过项包含新增 hover 检查；唯一失败为旧 Notes 实验仍期待内联 alert，而当前共享卡片通过 toast 报错。该实验测试及实验错误显示代码本次未改动。以上结果不代表普通 Figma 插件验收。
+
+## Flowchart 数字编号主插件验收
+
+在指定 Kit 文件的测试页运行根 manifest。以下项目待主插件桌面端验收。
+
+1. 点击和拖放「数字编号」，检查新增实例为 72 × 72、编号为 `00`，保留 Library 组件关联，且放置符合现有标注和面板拖放规则。
+2. 单选标注时隐藏同步区。单选未配对的数字编号时 Sync 置灰。选中一个数字编号与编号为 `03` 的标注后点 Sync，确认数字编号变为 `03`，画布仅选中数字编号，且无自动连线。尝试为同一个标注配对第二个数字编号，确认 Sync 不可用。
+3. 在 Figma 右侧属性面板分别修改两个实例的编号，验证双向同步。清空一侧时另一侧保留当前值，输入 `04` 后保留前导零。收起 Flowchart、取消选择后重复操作。另确认一个标注可以同时关联数字编号和 Connector，Connector 遵循原卡片展开规则。
+4. 关闭插件，先测试仅改一侧，再测试两侧改成不同值。每次重开核对补同步结果。检查定位、解除、删除源标注后的失效提示，以及 Undo / Redo 后的配对与编号状态。
+
+## Foundation & Tutorial 模板替换（2026-11-20）
+
+Copy Foundation 已替换为 Kit 节点 `205:5528` 的完整原生教程。初始化识别教程中的 Process、Condition 和空标签 Connector 示例，归档整份教程。已初始化的旧版 Foundation 继续兼容。按用户要求，本次未运行自动测试或实际 Figma 验收；完整粘贴、资源归档和新模板的功能操作仍待确认。

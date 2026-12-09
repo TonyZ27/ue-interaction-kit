@@ -19,7 +19,7 @@ function fixture() {
   const a = frame('a', 200, 300, 500, 500, parent), b = frame('b', 1000, 500, 800, 600, parent);
   page.selection = [a, b];
   const font = { family: 'Noto Sans SC', style: 'Medium' };
-  const source: any = { key: noteComponentKeys.Small, findAllWithCriteria: () => [{ getStyledTextSegments: () => [{ fontName: font }] }],
+  const source: any = { key: noteComponentKeys.Small, findAllWithCriteria: () => ['title', 'content', 'Ver.', 'fill-link'].map(name => ({ name, parent: { type: 'FRAME' }, getStyledTextSegments: () => [{ fontName: font }] })),
     createInstance() {
       creates++;
       const linkParent = { type: 'FRAME', visible: true, fills: solid({ r: 1, g: 1, b: 1 }, .6) };
@@ -34,7 +34,7 @@ function fixture() {
     },
   };
   const fonts: any[] = [];
-  const api: any = { currentPage: page, root: { getPluginData: () => '' }, importComponentByKeyAsync: async () => source, loadFontAsync: async (font: any) => { fonts.push(font); }, commitUndo() {} };
+  const api: any = { currentPage: page, root: { getPluginData: () => '' }, importComponentByKeyAsync: async () => source, listAvailableFontsAsync: async () => [], loadFontAsync: async (font: any) => { fonts.push(font); }, commitUndo() {} };
   const draft = { type: 'Update' as const, version: '1.2.3', content: '中文说明', href: '' };
   const run = () => insertNote(api, captureNoteTarget(api), draft);
   return { api, page, parent, a, b, source, fonts, draft, all, frame, run, get creates() { return creates; } };
@@ -128,6 +128,50 @@ test('invalid draft, wrong component identity and failed font loading leave no n
   for (const change of [(f: any) => f.draft.version = '.', (f: any) => f.draft.href = 'javascript:alert(1)', (f: any) => f.source.key = 'wrong', (f: any) => f.api.loadFontAsync = async () => { throw new Error('missing font'); }]) {
     const f = fixture(); change(f); await assert.rejects(f.run()); assert.equal(f.creates, 0);
   }
+});
+
+test('missing Notes fonts fall back to an available Noto Sans family and update old instances', async () => {
+  const f = fixture();
+  const fallback = { family: 'Noto Sans CJK SC', style: 'Regular' };
+  const missing = { family: 'Noto Sans', style: 'SemiBold' };
+  f.source.findAllWithCriteria = () => ['title', 'content', 'Ver.', 'fill-link'].map(name => ({
+    name, parent: { type: 'FRAME' }, getStyledTextSegments: () => [{ fontName: missing }],
+  }));
+  f.api.listAvailableFontsAsync = async () => [{ fontName: { family: 'Inter', style: 'Semi Bold' } }, { fontName: fallback }];
+  f.api.loadFontAsync = async (font: FontName) => {
+    if (font.family === missing.family) throw new Error('missing font');
+    f.fonts.push(font);
+  };
+  const original = f.source.createInstance;
+  f.source.createInstance = () => {
+    const instance = original();
+    for (const text of instance.findAllWithCriteria()) text.getStyledTextSegments = () => [{ fontName: missing }];
+    return instance;
+  };
+  const note: any = await f.run();
+  assert.deepEqual(note.findAllWithCriteria().map((text: any) => text.fontName), Array(4).fill(fallback));
+  f.page.selection = [note];
+  await updateNote(f.api, await captureExistingNoteTarget(f.api), { ...f.draft, content: '新内容' });
+  assert.equal(note.findAllWithCriteria()[1].characters, '新内容');
+  assert.equal(note.locked, true);
+});
+
+test('Notes tries other available families when Noto Sans cannot load and keeps source fonts intact', async () => {
+  const f = fixture();
+  const available = [
+    { fontName: { family: 'Noto Sans CJK SC', style: 'SemiBold' } },
+    { fontName: { family: 'Inter', style: 'Semi Bold' } },
+    { fontName: { family: 'Inter', style: 'Regular' } },
+  ];
+  f.api.listAvailableFontsAsync = async () => available;
+  f.api.loadFontAsync = async (font: FontName) => {
+    if (font.family.startsWith('Noto Sans')) throw new Error('unavailable');
+    f.fonts.push(font);
+  };
+  const note: any = await f.run();
+  const expected = { family: 'Inter', style: 'Semi Bold' };
+  assert.deepEqual(note.findAllWithCriteria().map((text: any) => text.fontName), Array(4).fill(expected));
+  assert.ok(f.source.findAllWithCriteria().every((text: any) => text.fontName === undefined));
 });
 
 test('placement failure removes only the new instance and leaves original Frames', async () => {

@@ -47,13 +47,25 @@ test('main Notes pauses Auto connect, validates input and preserves drafts acros
     bg: getComputedStyle(node).backgroundColor,
   })));
   expect(options[1].y - (options[0].y + options[0].height)).toBe(2);
-  expect(options[0].bg).toBe('rgba(0, 0, 0, 0.08)');
+  expect(options[0].bg).toBe('rgb(240, 234, 252)');
   expect(options[1].bg).toBe('rgba(0, 0, 0, 0.05)');
   const box = await menu.boundingBox();
   expect(box!.x + box!.width).toBeLessThanOrEqual(360);
   expect(box!.y + box!.height).toBeLessThanOrEqual(526);
   await page.screenshot({ path: 'test-results/handoff-notes-dropdown.png', fullPage: true });
+  await type.press('Home');
+  await expect(menu.getByRole('option', { name: 'Update' })).toHaveCSS('outline-style', 'solid');
+  await type.press('End');
+  await type.press('Enter');
+  await expect(type).toHaveText('热区');
+  await expect(type).toHaveCSS('color', 'rgb(20, 20, 20)');
+  await type.press('ArrowDown');
+  await type.press('Home');
+  await type.press('Enter');
+  await expect(type).toHaveText('Update');
+  await type.press('ArrowDown');
   await type.press('Escape');
+  await expect(menu).toBeHidden();
   await add.click();
   await expect.poll(() => page.evaluate(() => (window as any).messages.filter((m: any) => m.type === 'insert-note').length)).toBe(1);
   expect(await page.evaluate(() => (window as any).messages.filter((m: any) => m.type === 'apply' || m.type === 'settings'))).toEqual([]);

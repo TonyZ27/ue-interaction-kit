@@ -25,7 +25,7 @@ function NoteTypeSelector({ value, disabled, onChange }: { value: NoteType; disa
   return <div className="note-type" ref={root} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
     <button ref={trigger} type="button" role="combobox" aria-label="Note Type" aria-haspopup="listbox" aria-expanded={open}
       aria-controls={listId} aria-activedescendant={open ? `${listId}-${active}` : undefined} disabled={disabled}
-      className="note-type-trigger" style={{ backgroundColor: current.color }}
+      className="note-type-trigger" data-note-type={current.id} style={{ backgroundColor: current.color }}
       onClick={() => { setActive(selected); setOpen(!open); }} onKeyDown={event => {
         if (event.key === 'Escape') { event.preventDefault(); setOpen(false); }
         else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {

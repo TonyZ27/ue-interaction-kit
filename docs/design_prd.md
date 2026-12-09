@@ -45,7 +45,7 @@
 
 以下为可逆实现选择，未增加独立产品能力；如 Figma 原稿有明确说明则以原稿为准。
 
-- 首次启动 Auto connect 默认开启，与 Figma 示例一致；记住个人的模式选择。
+- 首次启动 Auto connect 默认关闭（2026-11-20 用户确认修改）；记住个人的模式选择。
 - 初始编号及内容为空，默认颜色为蓝色。
 - 支持画布上所有可连线对象（如 Frame、Text Shape、`TEXT` 文案、图形、组件等），仅排除 `CONNECTOR`、`GROUP`、`SLICE` 等容器或连线本身。
 - 零选中、单个对象、非法类型（如 Group）、多选超过两个时，不改画布，并显示当前需要的操作提示。
@@ -89,7 +89,7 @@
 ## Flowchart
 
 - Flow 分类下，Flowchart 卡片位于 Connector 卡片下方；来源为 Kit `30:5159`。
-- 两个点击选项为流程与条件，分别克隆 Foundation 的 `ue-kit:process:v1` 与 `ue-kit:condition:v1`，保留原生 `SHAPE_WITH_TEXT` 类型、文字和源样式，不重画为普通 Frame 或 Vector。
+- 两个点击选项为流程与条件，分别克隆 Foundation 的 `ue-kit:process:v1` 与 `ue-kit:condition:v1`，保留原生 `SHAPE_WITH_TEXT` 类型、文字和源样式，不重画为普通 Frame 或 Vector。2026-11-19 用户确认：点击插入与面板拖放生成的流程/条件 `SHAPE_WITH_TEXT` 均等比放大为源模板的 3 倍（包含图形尺寸、字号等比例缩放，优先使用原生 `rescale(3)` 并校验字号缩放，且不修改 Foundation 源模板）。
 - 插入位置默认：选中单个 Frame 时放入其中心，否则放到当前页面视口中心；插入后选中新副本。
 - 只验证这两个预设，不新增形状配置、批量插入或自动连线。
 - 直接克隆受限时，使用临时分组克隆并解除分组，恢复源节点父级、层级顺序及锁定状态；结果仍为原生 Text Shape，不保留临时分组。
@@ -99,8 +99,8 @@
 ## Foundation 与 Tutorial（2026-11-13 接入）
 
 - 文件尚未初始化时，点击任意功能（含 Connector 编辑、Flowchart、个人设置）跳转初始化页；自动连接遇到有效选择时也须经过该前置步骤。后端同样拦截未初始化的操作。
-- Copy Foundation 使用已验证的自有原生剪贴板模板。用户点击画布按 Cmd/Ctrl+V；插件监听文档变化，验证版本与三个原生角色，自动归档至新建的专用页 `UE Kit · Resources`。不切换当前工作页；资源页身份用文档 pluginData 的 page ID 保存，不接管同名用户页面。
-- Foundation 与 Tutorial 共用资源页。Tutorial 先以 `UE Kit · Tutorial · TODO` 文字占位；完整教程内容与引导交互列为工作流程待办，不在插件初始化 UI 展示 TODO。初始化页仅显示“文件需要设置一次Foundation即可使用”、Copy Foundation 按钮及“Copy Foundation -> 点击画板-> Cmd/Ctrl+V”流程文案；不提供手动重新检查按钮。复制成功与失败使用 Figma 全局 toast，面板内不显示复制提示；全局通知统一复用 `src/ui/toast.ts` 和 `src/plugin/toast.ts`，包含 Foundation 丢失提示。
+- Copy Foundation 使用已验证的自有原生剪贴板模板。用户点击画布按 Cmd/Ctrl+V；插件监听文档变化，验证版本与三个原生角色，自动归档至新建的专用页 `UE Kit Foundation`（旧文件已存在的 `UE Kit · Resources` 仍按文档 pluginData 的 page ID 兼容）。首次粘贴创建该页后自动跳转至 `UE Kit Foundation` 并定位视图；重开插件或已初始化文件不切换当前工作页。资源页身份用文档 pluginData 的 page ID 保存，不接管同名用户页面。
+- Foundation 与 Tutorial 共用资源页。新复制模板包含完整 Foundation & Tutorial；旧版 Foundation 的 TODO 占位兼容保留。初始化页仅显示“文件需要设置一次Foundation即可使用”、Copy Foundation 按钮及“点击Copy foundation 按钮 -> 点击画板-> Cmd/Ctrl+V”流程文案；不提供手动重新检查按钮。复制成功与失败使用 Figma 全局 toast，面板内不显示复制提示；全局通知统一复用 `src/ui/toast.ts` 和 `src/plugin/toast.ts`，包含 Foundation 丢失提示。
 - 粘贴后校验及归档成功即自动返回功能面板，用户重新选择目标；不重放初始化前的操作或草稿。
 - Foundation 被删除、损坏或无法识别时，统一显示 Figma 全局 toast，并回到 Copy Foundation 页；一次失效只提示一次。关闭插件期间删除后，重开同样检查文档记录并提示恢复。
 - 重新粘贴后复用原资源页和 Tutorial；不删除或改写已经生成的工作节点。整页被删除时重建资源页。重复、损坏及不兼容模板须先修复，不能静默选用其中一份。
@@ -167,13 +167,13 @@
 ## 2026-11-16 卡片样式、折叠与标注（本次确认）
 
 - 视觉依据：Kit `30:3316`（展开）、`77:3677`（收起）。所有 Flow 卡片共用上述样式；禁用动作背景 #F6F6F6，开关启用色 #33C37B。56px 选项保留尺寸；三张卡片（含 Gesture）展开与收起均统一为 16px 内边距，Gesture 在 360px 面板下通过 6px 选项间距保持每行五列（304px 内容宽）。
-- Header 整行可点击，箭头与卡片内容高度、透明度同步过渡（200ms）；支持键盘 Enter/Space、aria-expanded、隐藏内容不参与键盘聚焦，尊重 reduced motion。（此处初始规则已由末尾互斥使用规则覆盖）Connector 默认展开，其他卡片默认收起；仅保留本次面板会话状态，不新增存储。
-- 折叠不清空输入或改变已保存的 Auto connect；最新互斥规则要求收起后停用功能并取消未完成的异步写入。折叠是面板行为，不依赖 Foundation 初始化；功能操作继续经过既有 Foundation 检查。
+- Header 整行可点击，箭头与卡片内容高度、透明度同步过渡（200ms）；支持键盘 Enter/Space、aria-expanded、隐藏内容不参与键盘聚焦，尊重 reduced motion。Connector 和 Flowchart 默认展开，Gesture 和 Handoff Notes 默认收起；仅保留本次面板会话状态，不新增存储。
+- 折叠不清空输入或改变已保存的 Auto connect；收起后停用功能并取消未完成的异步写入。折叠是面板行为，不依赖 Foundation 初始化；功能操作继续经过既有 Foundation 检查。
 - Flowchart 第一个选项为“标注”，后接流程、条件。来源 Library `a5e4KMPtzlA3k18SxpTWUN` / `44376:1483`，组件 key `16d1288239717179825058c8078a749f9a2bf2ee`，保留 120×120 默认尺寸及远程组件关联。
 - 标注复用 Gesture 新增规则：零选中在视口中心；单选/多选逐个新增，放入目标的最外层 Frame 或 Section（两者都没有则放 Page），右下角 `(120,120)` 对齐目标图层局部原点 `(0,0)`。Auto layout 使用 absolute，不修改原布局和 Clip content。选中标注或 Gesture 仍新增，不执行替换，不新增编号递增。
 - 复用 Foundation、串行忙碌、请求/目标身份与过期响应检查、全局 toast 和整批撤销规则。程序选中的多个标注结果不得触发自动连线。
 - 先在 `experiments/card-collapse/` 验证纯 UI 折叠，再接入；标注在 `experiments/annotation/` 用独立普通开发插件验证导入、放置、持久化，实验通过前不进入主面板/运行端。MCP 只读身份采集不计为运行验证。
-- 验收：四卡默认态和互斥切换正确，输入保留；箭头/内容同步动效且无溢出；标注始终新增，嵌套/多选/旋转/Auto layout 位置正确，源组件与原图层不变；过期选区不写入，失败整批回滚，关闭重开结果保留。
+- 验收：四卡默认态和展开规则正确，输入保留；箭头/内容同步动效且无溢出；标注始终新增，嵌套/多选/旋转/Auto layout 位置正确，源组件与原图层不变；过期选区不写入，失败整批回滚，关闭重开结果保留。
 
 - 2026-11-16 用户回传普通实验插件重开检查：success=true，测试区 `80:3940` 下 5 个实例（`80:3948`、`80:3953`、`80:3958`、`80:3963`、`80:3968`）均保留远程组件 key 与 120×120 尺寸。该结果来自实验运行后重开检查，满足基础导入与持久化集成门槛；继续按已确认范围接入主 Flowchart 首位。主插件端到端操作、旋转及人工撤销仍单独验收。
 
@@ -222,14 +222,12 @@
 
 2026-11-16 用户确认 `user-inspection-result.json` 来自关闭并重开普通实验插件后的 Inspect。测试区 `96:5219` 下七个实例的三种远程 key、文字、主题、尺寸、坐标、锁定和 URL 检查成功，满足本次组件路径与持久化的接入门槛；无 checks 数组，不扩展声称原生 Undo、链接点击或主插件端到端均已通过。按原功能范围接入主面板，保留测试节点。实验运行说明、结果及缺口见 `experiments/handoff-notes/README.md`。
 
-## 所有功能卡片互斥使用（2026-11-16，最新确认，覆盖此前独立展开规则）
+## 卡片展开与画布操作（2026-11-18）
 
-- 首次打开与重开插件仅 Connector 展开、active；Flowchart、Gesture、Handoff Notes 默认收起、inactive。点击任一卡片 Header 展开时，其他卡片自动折叠且功能停用；再次收起当前卡片时允许全部收起，此时所有画布功能 inactive。
-- 草稿、选项、Gesture 尺寸及个人 Auto connect 设置保留；不增加持久化模式。Connector 的自动创建和自动更新仅在其 active 时执行，inactive 时画布选择仍可同步但不能写入；切回 Connector 读取当前选择，按已有自动/手动规则执行，不补做其他卡片期间的历史操作。
-- 切换卡片不进入 Foundation 引导；实际功能仍经过既有 Foundation 检查。Header 在操作等待期间可切换；已完成的同步写入保留，尚在队列或异步准备中的旧卡片操作取消，不在新卡片下补执行。通过请求 ID、目标身份及卡片会话序号检查防止切换后旧响应覆盖新状态。
-- 主面板统一管理 active card，UI 隐藏区 inert 且功能控件 disabled；运行端同步 active card，并在异步边界检查是否仍是同一操作会话。新卡片复用该机制，不能各自持有互不关联的主面板 active 状态。
-- 先在独立 `experiments/card-collapse/` 中验证互斥切换、全收起、草稿保留和键盘行为，再将相同 Card 受控状态接入主面板。该变更沿用已有纯 UI 技术，不新增 Figma API 路径。
-- 验收：首开仅 Connector；任意卡片间切换始终最多一个展开；inactive Connector 不自动连线/更新；旧异步操作取消并释放等待；Notes 在两个 Frames 选择下可用而不触发连线；四张卡片草稿保留，中文输入法、Foundation 恢复与现有功能不回归。
+- 首次及重开 Connector 和 Flowchart 默认展开。Connector、Flowchart、Gesture 独立展开和收起。展开 Handoff Notes 时收起前三张，展开前三张中任意一张时收起 Notes。允许全部收起，隐藏控件不参与键盘聚焦。
+- 按确认规则，Connector 展开且 Auto connect 开启时，即使 Flowchart 或 Gesture 展开，仍按当前选择自动连线或更新。自动创建会选中生成的连线，可能改变随后按选择插入的目标。画布操作按队列执行，面板在写入等待期间停用其他画布操作；每条命令保留自己的目标检查。
+- 每张卡片独立维护会话。收起某张卡片取消该卡片尚未完成的异步写入。展开或收起同组其他卡片不影响其当前请求。匹配请求回执释放等待，保留草稿与个人设置。再次展开 Connector 时不补做停用期间的历史操作。
+- 验收覆盖三个卡片同时展开、Auto connect 发出连线请求、写入期间其他控件禁用、Notes 隔离、过期回执和中文输入。
 
 ## Type 下拉视觉优化（2026-11-16）
 
@@ -247,3 +245,34 @@
 - 空标签首次显示关联编号时，自动恢复与现有线条同色的原生标签背景；已有非空标签保留其背景。
 - 运行时同步计划：Connector 卡片 active 时处理本页关联；折叠或插件关闭时不写入，回到 active 时可重新读取标注当前编号并收敛。独立普通开发插件回执已确认 TEXT 属性 `##44376:3`、`componentProperties` 事件、原生 Connector 写回及重开后关联读取，见实验回执。撤销粒度和主插件端到端表现仍待实测。
 - 原生实验见 `experiments/annotation-link/`；HTML demo 仅验证交互。关闭插件时实时同步及同形徽标随原生路由移动不在本次范围。
+
+## 补充修复与面板拖放（2026-11-18）
+
+- Notes 的可编辑文字优先保留可加载的源字体。源字重不可用时，从 Figma 当前环境可用字体中优先选择字重接近的 Noto Sans 系列，再使用可用的系统字体。替换应用在 Note 实例，源组件不变。验收包括原字重可用、缺失及旧实例更新。
+- Flowchart 插入选项在 hover 和键盘聚焦时显示项目名称，沿用 Connector 色板提示样式。
+- Connector 从面板新建或编辑文字时，非空标签应有与连线同色的原生背景，清空时移除；验收包括先创建空连线，再从面板添加内容。
+- Flowchart 和 Gesture 面板选项支持拖到画板，按释放点新增一个选项对应的原生项目（以释放点为中心）。拖放取落点目标，点击仍取当前选择。
+  - 流程与条件保持原生 `SHAPE_WITH_TEXT`；落入 Auto Layout Frame 时，因 Plugin API 不支持对 `SHAPE_WITH_TEXT` 直接设置 `layoutPositioning`，放入透明、不裁切的 `ABSOLUTE` 载体 Frame（`UE Drop · absolute native shape`）并保持内部节点为原生 `SHAPE_WITH_TEXT`。
+  - 标注与 Gesture 保持远程组件实例关联；Gesture 使用面板当前有效尺寸（默认 160，改值按原生 `rescale()` 缩放），落入 Auto Layout Frame 时对实例设置 `ABSOLUTE`，不影响兄弟图层布局。
+  - 嵌套与旋转容器通过逆变换保留局部落点；落到页面空白处使用画布坐标；落到面板内或按 Escape 取消不创建节点。
+  - 沿用全局 Foundation 前置检查（未初始化时阻止拖放并跳转初始化页，后端同样校验）、卡片展开/收起取消检查、串行操作队列与繁忙态（`drop-start` / `drop-result`，避免落到画布外时卡死按钮）、异步页面/目标身份校验及失败清理（仅移除本次新建节点与载体），错误通过全局 toast 提示。完成后选中新建结果并避免触发 Connector 自动连线。
+  - 平台已知限制：macOS Figma 桌面端画布不原生接收来自 null-origin 插件 iframe 的 HTML5 拖拽，使用 `pluginDrop` 传输（需包含 `items` 与 `files` 字段）在松手时会有 macOS 原生拖影回弹动画。
+  - 2026-11-19 用户确认 `experiments/panel-drop/` 在 macOS Figma 桌面端功能验证通过并授权接入主插件；主插件端到端与边界场景仍按 `docs/manual-verification.md` 单独验收。
+
+## Flowchart 数字编号（2026-11-20，需求与直接接入已确认）
+
+- Flowchart 接入后的选项顺序为「标注」「数字编号」「流程」「条件」。数字编号引用 [UE Interaction Library 的数字编号组件](https://www.figma.com/design/a5e4KMPtzlA3k18SxpTWUN/UE-Interaction-Library-V1.0.1?node-id=44515-1496)，保留远程组件关联、72 × 72 默认尺寸和 `00` 初始值。点击沿用标注的放置规则，拖放沿用面板的落点规则，每次拖放插入一个实例。新增后由用户手动建立关联。
+- Flowchart 展开时，选区包含数字编号才显示同步区。单选未关联的数字编号时提示同时选中一个标注（Annotation），Sync 置灰。恰好选中一个未配对的数字编号和一个可配对的标注，且标注编号非空时，可点击 Sync。两者一对一；已有配对需要先解除。建立配对的选区不触发 Auto connect。
+- 首次 Sync 使用标注的当前值覆盖数字编号，成功后只选中数字编号。单选已关联的数字编号时显示「定位标注」和「解除关联」。定位选中并聚焦标注；解除后两边保留各自的当前值，后续各自编辑。关联目标失效时保留当前值并允许解除。
+- 配对后，可在 Figma 修改任一侧的编号，另一侧跟随。只同步编号，按文本保留原写法（例如 `04`）。一侧留空时，另一侧保留当前值；该侧输入新值后才同步。
+- 插件开启时持续同步当前页已配对的实例，包括 Flowchart 收起或未选中实例时。插件关闭时暂停，重开后按上次同步值判断变化。只有一侧改为非空新值时采用该值。两侧都改为不同的非空新值时以标注为准，同一轮处理中检测到的两侧同时改号也用这条规则。只有一侧留空且另一侧没有改号时，保留两侧当前值，等待输入。
+- 一个标注可同时关联一个数字编号和一条 Connector。数字编号改号后先更新标注，Connector 再按既有规则跟随标注。Connector 卡片展开时更新，收起期间的变化在重新展开后读取。
+- 用户确认沿用现有编号同步的原生验证结论，跳过独立实验，直接接入主插件。Library 只读核对确认数字编号组件 key 为 `bf3917393fff7eb1e8d52f506539e5efa42b86a5`，编号 TEXT 属性为 `##44515:9`，源默认值为 `1`，新增实例覆盖为 `00`。验收覆盖点击与拖放、选区和 Sync 状态、首次覆盖、双向编辑、留空和前导零、卡片收起期间同步、重开后的单侧及双侧改号、定位与解除，以及和 Connector 关联共存。
+
+## Copy Foundation 模板替换（2026-11-20）
+
+- Copy Foundation 使用 Kit 节点 `205:5528`「UE Kit · Foundation & Tutorial」的原生剪贴板数据，完整保留教程。
+- 初始化识别该教程 Frame 内唯一的 `ue-kit:process:v1`、`ue-kit:condition:v1` 原生形状，以及示例中的空标签原生 Connector。整份教程归档到插件资源页，不再为新模板生成 TODO 教程。
+- Connector 从教程示例容器克隆时，仅保留本次生成的连线，清除副本中的教学图形。源教程保持完整。
+- 已初始化的旧版 Foundation v1 继续兼容。本次按用户要求跳过验证。
+- 专用资源页名称更新为 `UE Kit Foundation`；首次粘贴 Foundation 完成归档并新建该页后，自动通过 `setCurrentPageAsync` 跳转至 `UE Kit Foundation` 并定位到 Foundation 内容；重开插件或已有资源页的恢复粘贴不强制切换页面。

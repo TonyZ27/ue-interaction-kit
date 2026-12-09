@@ -1,7 +1,7 @@
 import type { FlowchartKind, FlowchartNodeInfo } from '../shared';
 
 import { findFoundation, validateFoundation } from './foundation';
-import { cloneNativeShape } from './native-shape';
+import { cloneNativeShape, loadShapeFonts, scaleNativeShape } from './native-shape';
 export { cloneNativeShape } from './native-shape';
 const selectionKey = (page: PageNode) => page.selection.map(n => n.id).sort().join(',');
 
@@ -22,10 +22,7 @@ export async function insertFlowchart(api: PluginAPI, kind: FlowchartKind, snaps
     assertActive();
     const foundation = await findFoundation(api);
     const source = foundation[kind];
-    const fonts = source.text.fontName === api.mixed
-      ? (source.text.characters.length ? source.text.getRangeAllFontNames(0, source.text.characters.length) : [])
-      : [source.text.fontName];
-    await Promise.all(fonts.map(font => api.loadFontAsync(font)));
+    await loadShapeFonts(api, source);
     assertActive();
     if (foundation.root.removed || source.removed) throw new Error('Foundation 已丢失，请重新初始化。');
     validateFoundation(foundation.root);
@@ -38,8 +35,9 @@ export async function insertFlowchart(api: PluginAPI, kind: FlowchartKind, snaps
       throw new Error('页面或选择已变化，未插入，请重试。');
     }
     clone = cloneNativeShape(api, source);
-    target.appendChild(clone);
     clone.locked = false;
+    scaleNativeShape(api, clone);
+    target.appendChild(clone);
     if (target.type === 'FRAME') {
       clone.x = (target.width - clone.width) / 2;
       clone.y = (target.height - clone.height) / 2;

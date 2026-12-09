@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { annotationComponentKey, captureAnnotationTarget, insertAnnotations } from '../src/plugin/annotation.ts';
+import { annotationComponentKey, captureAnnotationTarget, insertAnnotations, numberComponentKey } from '../src/plugin/annotation.ts';
+import { markerNumberProperty } from '../src/plugin/annotation-link.ts';
 import { validateFoundation } from '../src/plugin/foundation.ts';
 
 function fixture() {
@@ -60,6 +61,27 @@ test('no selection inserts linked 120px annotation at viewport center', async ()
   const f = fixture(); const [node] = await f.run();
   assert.equal(node.parent, f.page); assert.equal(node.x, 940); assert.equal(node.y, 440);
   assert.equal(node.main.key, annotationComponentKey);
+});
+
+test('clicking the number option imports the Library component and adds an unpaired 00 instance', async () => {
+  const f = fixture();
+  const mark = f.instance('mark', annotationComponentKey);
+  f.page.selection = [mark];
+  const number = f.instance('number', numberComponentKey, f.page);
+  number.width = number.height = 72;
+  number.componentProperties = { [markerNumberProperty]: { type: 'TEXT', value: '1' } };
+  number.setProperties = (properties: Record<string, string>) => {
+    number.componentProperties[markerNumberProperty].value = properties[markerNumberProperty];
+  };
+  f.api.importComponentByKeyAsync = async (key: string) => {
+    assert.equal(key, numberComponentKey);
+    return { key, createInstance: () => number };
+  };
+  const result = await insertAnnotations(f.api, captureAnnotationTarget(f.api), f.foundation, undefined, 'number');
+  assert.deepEqual(result, [number]);
+  assert.deepEqual([number.width, number.height, number.x, number.y], [72, 72, -152, -242]);
+  assert.equal(number.parent, f.frame);
+  assert.equal(number.componentProperties[markerNumberProperty].value, '00');
 });
 
 test('annotation bottom-right aligns to nested target origin inside outermost Frame', async () => {

@@ -39,23 +39,25 @@ function fixture() {
   return { api: api as PluginAPI, current, root, carrier, data, nodes, page, get created() { return created; }, get texts() { return texts; } };
 }
 
-test('pasted Foundation is archived intact on a dedicated page without switching the work page', async () => {
+test('pasted Foundation is archived intact on UE Kit Foundation and reports whether the page was newly created', async () => {
   const f = fixture(); const foundation = await findFoundation(f.api);
   const original = JSON.stringify(f.carrier);
-  await archiveFoundation(f.api, foundation);
+  const first = await archiveFoundation(f.api, foundation);
   assert.equal(f.api.currentPage, f.current);
   assert.equal(f.current.children.length, 0);
-  assert.equal(f.root.parent.name, 'UE Kit · Resources');
+  assert.equal(f.root.parent.name, 'UE Kit Foundation');
+  assert.deepEqual(first, { page: f.root.parent, created: true });
   assert.equal(f.root.locked, true);
   assert.equal(JSON.stringify(f.carrier), original);
   assert.equal(f.created, 1); assert.equal(f.texts, 1);
   assert.ok(f.root.parent.children[1].characters.includes('TODO'));
-  await archiveFoundation(f.api, await findFoundation(f.api));
+  const second = await archiveFoundation(f.api, await findFoundation(f.api));
+  assert.deepEqual(second, { page: f.root.parent, created: false });
   assert.equal(f.created, 1); assert.equal(f.texts, 1);
 });
 
 test('resource page ownership uses its document ID and does not adopt a same-name user page', async () => {
-  const f = fixture(); const userPage = f.page('user-page'); userPage.name = 'UE Kit · Resources';
+  const f = fixture(); const userPage = f.page('user-page'); userPage.name = 'UE Kit Foundation';
   f.api.root.children.push(userPage);
   await archiveFoundation(f.api, validateFoundation(f.root));
   assert.notEqual(f.root.parent, userPage);
@@ -83,7 +85,8 @@ test('deleting and replacing Foundation reuses its resource page and tutorial', 
   f.nodes.delete(f.root.id);
   await assert.rejects(findFoundation(f.api), /尚未初始化/);
   f.root.id = 'replacement'; f.root.parent = f.current; f.current.children.push(f.root); f.nodes.set(f.root.id, f.root);
-  await archiveFoundation(f.api, await findFoundation(f.api));
+  const restored = await archiveFoundation(f.api, await findFoundation(f.api));
+  assert.deepEqual(restored, { page: destination, created: false });
   assert.equal(f.root.parent, destination); assert.equal(f.created, 1); assert.equal(f.texts, 1);
 });
 

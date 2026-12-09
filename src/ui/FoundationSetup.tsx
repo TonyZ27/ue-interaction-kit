@@ -31,7 +31,7 @@ export function FoundationSetup({ state, onWatch }: {
     <h1>文件需要设置一次Foundation即可使用</h1>
     <div className="foundation-footer">
       <button className="foundation-primary" onClick={copy}>Copy Foundation</button>
-      <p>Copy Foundation -&gt; 点击画板-&gt; Cmd/Ctrl+V</p>
+      <p>点击Copy foundation 按钮 -&gt; 点击画板-&gt; Cmd/Ctrl+V</p>
       {state.status === 'error' ? <p className="error" role="alert">{state.error}</p> : null}
     </div>
   </main>;

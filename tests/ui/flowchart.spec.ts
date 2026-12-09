@@ -23,3 +23,21 @@ test('independent Flowchart card preserves the Kit geometry and sends the two na
   await expect.poll(() => page.evaluate(() => (window as any).requests.length)).toBe(2);
   expect(await page.evaluate(() => (window as any).requests.map((r: any) => r.kind))).toEqual(['process', 'condition']);
 });
+
+test('Flowchart shows each item name on hover and keyboard focus', async ({ page }) => {
+  await page.addInitScript(() => window.addEventListener('message', event => {
+    if (event.data?.pluginMessage?.type === 'ready') {
+      for (const pluginMessage of [{ type: 'init', settings: { auto: false, colors: [] } }, { type: 'foundation', state: { status: 'ready' } }]) {
+        window.dispatchEvent(new MessageEvent('message', { data: { pluginMessage } }));
+      }
+    }
+  }));
+  await page.goto('http://127.0.0.1:4173');
+  for (const name of ['标注', '数字编号', '流程', '条件']) {
+    await page.getByRole('button', { name: '插入' + name }).hover();
+    await expect(page.getByRole('tooltip', { name, exact: true })).toBeVisible();
+  }
+  await page.mouse.move(0, 0);
+  await page.getByRole('button', { name: '插入标注' }).focus();
+  await expect(page.getByRole('tooltip', { name: '标注', exact: true })).toBeVisible();
+});
